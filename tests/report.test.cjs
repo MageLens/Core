@@ -1,0 +1,44 @@
+// Copyright (c)  MageLens
+// SPDX-License-Identifier: Elastic-2.0
+// License: see LICENSE in the repository root.
+
+const assert = require('node:assert/strict');
+const {test} = require('node:test');
+const {adapters, link, metric, page, render} = require('../lib/index.cjs');
+
+test('Istanbul counters preserve distinct native metrics while combining mapped statement lines', () => {
+    const loc = {start: {line: 2, column: 0}};
+    const result = adapters.javascript({s: {0: 0, 1: 3, 2: 1}, statementMap: {0: loc, 1: loc},
+        f: {0: 1}, b: {0: [0, 1]}});
+    assert.deepEqual(result.metrics, {
+        Statements: {covered: 2, total: 3}, Functions: {covered: 1, total: 1}, Branches: {covered: 1, total: 2}
+    });
+    assert.equal(result.unmapped, 1);
+    assert.equal(adapters.lineState(result.lines.get(2)).state, 'partial');
+});
+
+test('templates without observations and unmeasured XML preserve their measurement limitations', () => {
+    const result = adapters.template({instrumented: true, lineHits: {1: {hits: 0}}}, 0);
+    assert.deepEqual(result.metrics.Lines, {covered: 0, total: 0});
+    assert.match(result.warnings[0], /inventory only/);
+    const xml = adapters.xml({covered: 1, total: 1, lines: {1: {state: 'covered', hits: 3}, 2: {state: 'unmeasured', hits: 0}},
+        declarations: [{state: 'uncovered', startLine: 1, endLine: 2}]});
+    assert.equal(xml.lines.get(1).state, 'partial');
+    assert.equal(adapters.lineState(xml.lines.get(2)).hits, null);
+    assert.equal(xml.unmeasured, 1);
+});
+
+test('shared reports escape source and labels and link to encoded paths', () => {
+    const body = render('source', {columns: ['Hits'], lines: adapters.sourceLines('<script>\rsecond', number => ({
+        state: number === 1 ? 'covered' : 'neutral', cells: [{text: number === 1 ? 3 : ''}]
+    }))});
+    const html = page({title: '<file>', style: '../report.css', breadcrumbs: [{href: '../index.html', label: 'Coverage'}], body});
+    assert.match(html, /&lt;script&gt;/);
+    assert.match(html, /<td class="code">second/);
+    assert.match(html, /aria-current="page">&lt;file&gt;/);
+    assert.equal(link('files/a/index.html', 'files/test #.html'), '../test%20%23.html');
+    const table = render('table', {headings: [{label: 'Coverage', span: 3}], rows: [{cells: [{metric: metric(1, 2)}]}]});
+    assert.match(table, /50\.00%/);
+    assert.match(table, /data-level="warning"/);
+    assert.match(table, /1 \/ 2/);
+});

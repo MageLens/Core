@@ -1,0 +1,8 @@
+{{#notes}}<p class="measurement-note">{{.}}</p>{{/notes}}
+<div class="source-scroll"><table class="source with-hit-counts" aria-label="Original source">
+<thead><tr><th scope="col">Line</th>{{#columns}}<th scope="col">{{.}}</th>{{/columns}}<th scope="col">Original source</th></tr></thead>
+<tbody>{{#lines}}<tr id="L{{number}}" class="line {{state}}" data-state="{{state}}">
+<td class="line-number"><a href="#L{{number}}">{{number}}</a></td>
+{{#cells}}<td class="hit-count state {{state}}">{{text}}</td>{{/cells}}
+<td class="code">{{text}}</td></tr>
+{{/lines}}</tbody></table></div>

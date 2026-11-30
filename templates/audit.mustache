@@ -1,0 +1,9 @@
+<p class="measurement-note">{{summary}}</p>
+{{#audits}}<section class="audit">
+<h2><code>{{url}}</code></h2>
+<p class="measurement-note">{{#status}}HTTP {{status}} · {{/status}}{{errorCount}} errors · {{warningCount}} warnings<br>Test: {{test}}<br>Spec: <code>{{spec}}</code><br>Captured response: <code>coverage/{{capture}}</code></p>
+{{#stopped}}<p>Validation stopped at the parser error; markup after it was not checked.</p>{{/stopped}}
+{{#notValidated}}<p class="measurement-note">Not validated: {{notValidated}}.</p>{{/notValidated}}
+{{#clean}}<p>No issues found.</p>{{/clean}}
+{{#findings}}{{>table}}{{/findings}}
+</section>{{/audits}}

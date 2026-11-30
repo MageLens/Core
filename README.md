@@ -1,11 +1,17 @@
+<!--
+Copyright (c)  MageLens
+SPDX-License-Identifier: Elastic-2.0
+License: see LICENSE in the repository root.
+-->
+
 # MageLens Core
 
-**Status: Planned**
+MageLens Core contains platform-independent coverage reporting components for [MageLens](https://github.com/MageLens/MageLens) integrations.
 
-MageLens Core is intended to contain shared, platform-independent components for code coverage across MageLens projects.
+The Node.js package exposes a shared HTML renderer and adapters for Istanbul JavaScript counters, HTML/PHTML template coverage, XML line coverage, and HTML validation findings. The adapters retain native units and distinguish missing measurements from eligible units with no hits. Applications supply their own report paths and collector data.
 
-The planned work includes extracting common coverage collection, test-run orchestration, reporting, and related infrastructure from [MageLens](https://github.com/MageLens/MageLens), so it can be reused by integrations for different commerce platforms. Platform-specific behavior will remain in the corresponding integrations.
+Use `writeStyles(output)` once for an offline report directory. Render the shared tables, source views, or accordions with `render(name, view)` and write pages with `writePage(output, file, view)`. Paths are relative to the report directory. Use each adapter to convert the collector's native records into file metrics, line states, and any available detail.
 
-The project is in the planning stage. The shared components have not yet been extracted, and no package or release is available.
+The shared styles use the [php-code-coverage 14.5.2 stylesheet and default palette](https://github.com/sebastianbergmann/php-code-coverage/tree/14.5.2/src/Report/Html), distributed under its [BSD 3-Clause license](assets/php-code-coverage.LICENSE). `writeStyles` includes the license alongside the generated stylesheet.
 
-For the broader proposal, see [Symfony Commerce Platform Support](https://github.com/MageLens/MageLens/wiki/Symfony-Commerce-Platform-Support).
+Run `npm ci` and `npm test` to verify the renderer and adapters.

@@ -1,0 +1,14 @@
+{
+  "name": "@magelens/core",
+  "version": "0.1.0",
+  "description": "Shared MageLens coverage report renderer and adapters",
+  "license": "Elastic-2.0",
+  "main": "lib/index.cjs",
+  "files": ["lib", "templates", "assets"],
+  "scripts": {
+    "test": "node --test"
+  },
+  "dependencies": {
+    "mustache": "4.2.0"
+  }
+}

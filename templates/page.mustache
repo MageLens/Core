@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}}</title>
+<link rel="stylesheet" href="{{style}}">
+</head>
+<body>
+<header class="masthead">
+<nav aria-label="Breadcrumb"><ol class="breadcrumbs">
+{{#breadcrumbs}}<li>{{#href}}<a href="{{href}}">{{label}}</a>{{/href}}{{^href}}<span class="current" aria-current="page">{{label}}</span>{{/href}}</li>{{/breadcrumbs}}
+</ol></nav>
+</header>
+<main>
+<h1>{{title}}</h1>
+{{{body}}}
+</main>
+{{#footer}}<footer>{{{footer}}}</footer>{{/footer}}
+{{#scripts}}<script src="{{.}}" defer></script>{{/scripts}}
+</body>
+</html>
