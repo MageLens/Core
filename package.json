@@ -1,14 +1,21 @@
 {
   "name": "@magelens/core",
-  "version": "0.1.0",
-  "description": "Shared MageLens coverage report renderer and adapters",
+  "version": "0.1.0-report-preview.1",
+  "description": "Shared tools for MageLens projects",
   "license": "Elastic-2.0",
-  "main": "lib/index.cjs",
-  "files": ["lib", "templates", "assets"],
+  "files": [
+    "shared-coverage/assets",
+    "shared-coverage/lib",
+    "shared-coverage/templates",
+    "shared-coverage/README.md"
+  ],
   "scripts": {
     "test": "node --test"
   },
   "dependencies": {
     "mustache": "4.2.0"
+  },
+  "exports": {
+    "./shared-coverage/v1": "./shared-coverage/lib/index.cjs"
   }
 }

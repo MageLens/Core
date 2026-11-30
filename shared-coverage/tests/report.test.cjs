@@ -4,7 +4,7 @@
 
 const assert = require('node:assert/strict');
 const {test} = require('node:test');
-const {adapters, link, metric, page, render} = require('../lib/index.cjs');
+const {adapters, link, metric, page, render, reportSchemaVersion, versionReportData} = require('@magelens/core/shared-coverage/v1');
 
 test('Istanbul counters preserve distinct native metrics while combining mapped statement lines', () => {
     const loc = {start: {line: 2, column: 0}};
@@ -41,4 +41,11 @@ test('shared reports escape source and labels and link to encoded paths', () => 
     assert.match(table, /50\.00%/);
     assert.match(table, /data-level="warning"/);
     assert.match(table, /1 \/ 2/);
+});
+
+test('the v1 import stamps report data with the v1 schema version', () => {
+    assert.equal(reportSchemaVersion, 1);
+    const data = {directories: [], files: [], embedded: true};
+    assert.deepEqual(versionReportData(data), {...data, schemaVersion: 1});
+    assert.ok(!Object.hasOwn(data, 'schemaVersion'));
 });

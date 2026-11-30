@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const Mustache = require('mustache');
 const adapters = require('./adapters.cjs');
+const {reportSchemaVersion, versionReportData} = require('./data.cjs');
 
 const template = name => fs.readFileSync(path.join(__dirname, '..', 'templates', name + '.mustache'), 'utf8');
 const names = ['page', 'table', 'source', 'details', 'audit', 'overview', 'metric'];
@@ -46,4 +47,4 @@ function writeStyles(output) {
     fs.copyFileSync(path.join(assets, 'php-code-coverage.LICENSE'), path.join(output, 'php-code-coverage.LICENSE'));
 }
 
-module.exports = {adapters, encodePath, escapeHtml, link, metric, page, render, writePage, writeStyles};
+module.exports = {adapters, encodePath, escapeHtml, link, metric, page, render, reportSchemaVersion, versionReportData, writePage, writeStyles};
