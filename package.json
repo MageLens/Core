@@ -1,6 +1,6 @@
 {
   "name": "@magelens/core",
-  "version": "0.1.0-report-preview.2",
+  "version": "0.1.0",
   "description": "Shared tools for MageLens projects",
   "license": "Elastic-2.0",
   "files": [
