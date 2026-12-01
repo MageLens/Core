@@ -1,0 +1,8 @@
+<div class="table-scroll"><table class="coverage"{{#label}} aria-label="{{label}}"{{/label}}>
+<thead><tr>{{#headings}}<th scope="{{#span}}colgroup{{/span}}{{^span}}col{{/span}}"{{#span}} colspan="{{span}}"{{/span}} class="{{className}}">{{label}}</th>{{/headings}}</tr></thead>
+<tbody{{#bodyId}} id="{{bodyId}}"{{/bodyId}}>
+{{#rows}}<tr>
+{{#heading}}<th scope="row" class="name">{{#href}}<a href="{{href}}">{{label}}</a>{{/href}}{{^href}}{{label}}{{/href}}{{#note}}<small>{{note}}</small>{{/note}}</th>{{/heading}}
+{{#cells}}{{#metric}}{{>metric}}{{/metric}}{{^metric}}<td class="{{className}}">{{#href}}<a href="{{href}}">{{text}}</a>{{/href}}{{^href}}{{text}}{{/href}}{{#code}}<code>{{code}}</code>{{/code}}{{#rule}}<small>{{#ruleLink}}<a href="{{ruleLink}}">{{rule}}</a>{{/ruleLink}}{{^ruleLink}}{{rule}}{{/ruleLink}}{{#selector}} · <code>{{selector}}</code>{{/selector}}</small>{{/rule}}{{#note}}<small>{{note}}</small>{{/note}}{{#links}}<small><a href="{{href}}">{{text}}</a></small>{{/links}}{{{html}}}</td>{{/metric}}{{/cells}}
+</tr>{{/rows}}
+</tbody></table></div>

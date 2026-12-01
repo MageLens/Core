@@ -1,0 +1,51 @@
+/*
+ * Copyright (c)  MageLens
+ * SPDX-License-Identifier: Elastic-2.0
+ * License: see LICENSE in the repository root.
+ */
+.masthead { padding-bottom: 0.75rem; }
+h1 { margin-bottom: 1rem; overflow-wrap: anywhere; }
+small { display: block; color: var(--text-muted); white-space: normal; }
+.measurement-note { color: var(--text-muted); }
+.report-details, .audit {
+    margin-block: 0.75rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+}
+.report-details > summary, .audit > h2 {
+    padding: 0.75rem;
+    background: var(--surface);
+    border-radius: var(--radius);
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+.report-details > summary { cursor: pointer; }
+.detail-content, .audit > :not(h2) { margin: 0.75rem; }
+.table-scroll + .table-scroll, .table-scroll + .report-details { margin-top: 1rem; }
+table.coverage th.name { min-width: 12rem; }
+table.coverage tbody th.name { width: auto; white-space: normal; overflow-wrap: anywhere; }
+table.coverage td { vertical-align: top; }
+.source-scroll { overflow-x: auto; }
+table.source th { text-align: left; padding-inline: 0.75rem; }
+table.source tr:target { outline: 2px solid var(--accent); outline-offset: -2px; }
+.source .covered, .legend .covered { background-color: var(--coverage-success-low); }
+.source .uncovered, .legend .uncovered { background-color: var(--coverage-danger); }
+.source .partial, .legend .partial { background-color: var(--coverage-warning); }
+.source .unmeasured, .legend .unmeasured { background-color: var(--surface); color: var(--text-muted); }
+
+.report-navigation { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 1rem; }
+.report-navigation a:not([hidden]) {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.4rem 0.75rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+}
+.report-navigation a:hover { background: var(--coverage-breadcrumbs); }
+.controls { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-block: 1rem; }
+.controls input, .controls select { padding: 0.3rem; font: inherit; }
+.file-type { display: inline-block; margin-right: 0.5rem; color: var(--text-muted); font-family: var(--font-mono); font-size: 0.75rem; }
+.coverage-track { width: 7rem; margin-top: 0.25rem; }
+.source .state { padding-inline: 0.5rem; text-align: center; white-space: nowrap; }

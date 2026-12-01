@@ -1,11 +1,31 @@
+<!--
+Copyright (c)  MageLens
+SPDX-License-Identifier: Elastic-2.0
+License: see LICENSE in the repository root.
+-->
+
 # MageLens Core
 
-**Status: Planned**
+MageLens Core is a library of platform-independent tools for [MageLens](https://github.com/MageLens/MageLens) projects. Each tool owns a top-level subdirectory containing its implementation, assets, tests and documentation.
 
-MageLens Core is intended to contain shared, platform-independent components for code coverage across MageLens projects.
+- [Shared coverage](shared-coverage/README.md) renders coverage reports and adapts JavaScript, template, XML and HTML audit data.
 
-The planned work includes extracting common coverage collection, test-run orchestration, reporting, and related infrastructure from [MageLens](https://github.com/MageLens/MageLens), so it can be reused by integrations for different commerce platforms. Platform-specific behavior will remain in the corresponding integrations.
+## Versioning
 
-The project is in the planning stage. The shared components have not yet been extracted, and no package or release is available.
+Use one immutable SemVer Git tag per Core package version, in the form `v<version>`. Use SemVer prerelease tags such as `v0.1.0-report-preview.1` for review builds. Keep the tag and the root package version in sync. Create a new tag for each version.
 
-For the broader proposal, see [Symfony Commerce Platform Support](https://github.com/MageLens/MageLens/wiki/Symfony-Commerce-Platform-Support).
+Each consumer pins its own Core tag and commits the lockfile with the archive integrity. For example, use the tag archive as the `@magelens/core` dependency:
+
+```json
+{
+  "devDependencies": {
+    "@magelens/core": "https://codeload.github.com/MageLens/Core/tar.gz/refs/tags/v0.1.0-report-preview.1"
+  }
+}
+```
+
+MageLens sets this pin in `compose/dependencies.yaml` and synchronizes its contributor and runtime package locks. A different project or MageLens release can select another tag.
+
+Individual tools expose versioned subpaths through the root package. Put breaking data or API changes behind a new schema version and matching subpath. Keep the existing subpath while supported consumers use it.
+
+Run `npm ci` and `npm test` from the Core repository root.
