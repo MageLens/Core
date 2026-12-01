@@ -6,16 +6,31 @@ const fs = require('node:fs');
 const path = require('node:path');
 const Mustache = require('mustache');
 const adapters = require('./adapters.cjs');
+const hierarchy = require('./hierarchy.cjs');
 const {reportSchemaVersion, versionReportData} = require('./data.cjs');
 
 const template = name => fs.readFileSync(path.join(__dirname, '..', 'templates', name + '.mustache'), 'utf8');
-const names = ['page', 'table', 'source', 'details', 'audit', 'overview', 'metric'];
+const names = ['page', 'table', 'source', 'details', 'audit', 'overview', 'metric', 'directory'];
 const templates = Object.fromEntries(names.map(name => [name, template(name)]));
 const escapeHtml = value => String(value).replace(/[&<>"']/g, character => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
 })[character]);
 
 const render = (name, data) => Mustache.render(templates[name], data, templates, {escape: escapeHtml});
+
+function renderDirectory({embedded = false, overviewHref, directories, files, guide}) {
+    const data = JSON.stringify(versionReportData({embedded, overviewHref, directories, files})).replaceAll('<', '\\u003c');
+    const table = render('table', {label: 'Directory coverage', bodyId: 'entries',
+        headings: [{label: 'Name', className: 'name'}, {label: 'Covered / eligible lines'}, {label: 'Coverage'}, {label: 'Measurement'}]});
+    return render('directory', {data, embedded, overviewHref, table, guide: guide?.length ? {paragraphs: guide} : null});
+}
+
+function renderSource(source, lines, notes = []) {
+    return render('source', {columns: ['Hits'], notes, lines: adapters.sourceLines(source, number => {
+        const {state, hits} = adapters.lineState(lines.get(number));
+        return {state, cells: [{state, text: hits ?? ''}]};
+    })});
+}
 
 function metric(covered, total, percent = total ? covered / total * 100 : null) {
     return {
@@ -47,4 +62,9 @@ function writeStyles(output) {
     fs.copyFileSync(path.join(assets, 'php-code-coverage.LICENSE'), path.join(output, 'php-code-coverage.LICENSE'));
 }
 
-module.exports = {adapters, encodePath, escapeHtml, link, metric, page, render, reportSchemaVersion, versionReportData, writePage, writeStyles};
+function writeTreeScript(file) {
+    fs.copyFileSync(path.join(__dirname, '..', 'assets', 'tree.js'), file);
+}
+
+module.exports = {adapters, hierarchy, encodePath, escapeHtml, link, metric, page, render, renderDirectory, renderSource,
+    reportSchemaVersion, versionReportData, writePage, writeStyles, writeTreeScript};

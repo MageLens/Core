@@ -1,0 +1,21 @@
+{{^embedded}}<nav class="report-navigation" aria-label="Report navigation">
+<a id="report-back" href="{{overviewHref}}"><span id="back-icon" aria-hidden="true" hidden>←</span><span id="back-home" aria-hidden="true">⌂</span><span id="back-label">Back to overview</span></a>
+<a id="report-overview" href="{{overviewHref}}" hidden>Coverage overview</a>
+</nav>{{/embedded}}
+<nav aria-label="Directory breadcrumb"><ol class="breadcrumbs" id="breadcrumb"></ol></nav>
+<p id="summary" role="status"></p>
+<div class="controls">
+<label>Search paths <input id="query" type="search"></label>
+<label>Sort by <select id="sort">
+<option value="path">Name (A–Z)</option>
+<option value="ascending">Coverage (low to high)</option>
+<option value="descending">Coverage (high to low)</option>
+</select></label>
+</div>
+{{{table}}}
+<noscript>Enable JavaScript to browse directories and search paths.</noscript>
+{{#guide}}<details class="report-details">
+<summary>How line coverage is calculated</summary>
+<div class="detail-content">{{#paragraphs}}<p>{{.}}</p>{{/paragraphs}}</div>
+</details>{{/guide}}
+<script type="application/json" id="coverage-data">{{{data}}}</script>
