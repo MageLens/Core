@@ -18,7 +18,7 @@ const escapeHtml = value => String(value).replace(/[&<>"']/g, character => ({
 
 const render = (name, data) => Mustache.render(templates[name], data, templates, {escape: escapeHtml});
 
-function renderDirectory({embedded = false, overviewHref, directories, files, guide}) {
+function renderDirectory({embedded = false, overviewHref = '../index.html#by-directory', directories, files, guide}) {
     const data = JSON.stringify(versionReportData({embedded, overviewHref, directories, files})).replaceAll('<', '\\u003c');
     const table = render('table', {label: 'Directory coverage', bodyId: 'entries',
         headings: [{label: 'Name', className: 'name'}, {label: 'Covered / eligible lines'}, {label: 'Coverage'}, {label: 'Measurement'}]});

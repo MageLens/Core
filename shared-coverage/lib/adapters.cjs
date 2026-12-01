@@ -3,6 +3,7 @@
 // License: see LICENSE in the repository root.
 
 const coverageState = hits => hits > 0 ? 'covered' : 'uncovered';
+const hasSourceLine = line => Number.isSafeInteger(line) && line > 0;
 
 function sourceLines(source, stateForLine) {
     return source.split(/\r\n|\n|\r/).map((text, index) => {
@@ -21,7 +22,7 @@ function javascript(data, summary) {
     const add = (kind, label, location, hits) => {
         const start = location?.start;
         counters.push({kind, label, line: start?.line, column: Number.isInteger(start?.column) ? start.column + 1 : null, hits});
-        if (kind !== 'Statement' || !Number.isSafeInteger(start?.line) || start.line < 1) return;
+        if (kind !== 'Statement' || !hasSourceLine(start?.line)) return;
         const line = lines.get(start.line) ?? {covered: 0, total: 0, hits: 0};
         line.covered += Number(hits > 0);
         line.total++;
@@ -35,7 +36,11 @@ function javascript(data, summary) {
     }
     for (const [id, alternatives] of Object.entries(data.b)) {
         const branch = data.branchMap?.[id];
-        alternatives.forEach((hits, index) => add('Branch alternative', branch?.type || id, branch?.locations?.[index], hits));
+        const condition = hasSourceLine(branch?.loc?.start?.line) ? branch.loc : undefined;
+        alternatives.forEach((hits, index) => {
+            const location = branch?.locations?.[index];
+            add('Branch alternative', branch?.type || id, hasSourceLine(location?.start?.line) ? location : condition, hits);
+        });
     }
     const metrics = {
         Statements: countUnits(Object.values(data.s)),
@@ -43,7 +48,7 @@ function javascript(data, summary) {
         Branches: countUnits(Object.values(data.b).flat())
     };
     if (summary?.lines) metrics.Lines = summary.lines;
-    return {lines, metrics, counters, unmapped: counters.filter(item => item.kind === 'Statement' && (!Number.isSafeInteger(item.line) || item.line < 1)).length};
+    return {lines, metrics, counters, unmapped: counters.filter(item => item.kind === 'Statement' && !hasSourceLine(item.line)).length};
 }
 
 function template(entry, records, includeCounters = true) {
