@@ -8,6 +8,7 @@ License: see LICENSE in the repository root.
 
 MageLens Core is a library of platform-independent tools for [MageLens](https://github.com/MageLens/MageLens) projects. Each tool owns a top-level subdirectory containing its implementation, assets, tests and documentation.
 
+- [Environment adapter](environmentAdapter/README.md) gives MageLens host commands access to the application containers of a development environment.
 - [Shared coverage](shared-coverage/README.md) renders coverage reports and adapts JavaScript, template, XML and HTML audit data.
 
 ## Versioning

@@ -1,0 +1,36 @@
+<!--
+Copyright (c)  MageLens
+SPDX-License-Identifier: Elastic-2.0
+License: see LICENSE in the repository root.
+-->
+
+# Environment adapter
+
+An environment adapter is a Bash file that gives MageLens host commands access to the application containers. Coverage runs reach the containers only through the functions below, so a project can run in another development environment by providing the same functions.
+
+Adapters run on the host before any container is reachable, so they need neither Node nor `node_modules`. A consumer bundles a byte-identical copy of one adapter from the stable Core tag it pins; the package ships the adapters so the consumer can compare its copy with them.
+
+## Contract v1
+
+Source the adapter from a Bash script. Each function returns the status of the command it ran.
+
+| Function | Purpose |
+| --- | --- |
+| `php_exec [-e NAME=VALUE]... COMMAND [ARG]...` | Runs a command in the PHP-FPM service, which also runs the Magento CLI. |
+| `web_exec [-e NAME=VALUE]... COMMAND [ARG]...` | Runs a command in the web server that serves the shop and the published report. |
+| `runner_exec [-e NAME=VALUE]... COMMAND [ARG]...` | Runs a command in the browser runner. |
+| `start_environment` | Starts every service a coverage run needs and waits until they are healthy. On failure it prints recent service logs to stderr and returns 1. |
+| `restart_php_process` | Gives PHP a fresh process, for example after a PHP setting changed, and waits until PHP-FPM is healthy. |
+
+The exec functions run commands without a TTY. Only leading `-e` pairs are passed as environment variables; every later argument belongs to the command.
+
+The adapter only reaches the containers. The environment must also provide what MageLens modes require:
+
+- Debug mode needs Magento in developer mode. See [CI and Debug Modes](https://github.com/MageLens/MageLens/wiki/CI-and-Debug-Modes).
+- CI mode needs `pm.max_children = 1` in PHP-FPM to bound memory on a standard GitHub runner.
+
+## Implementations
+
+- [`v1/markshust.sh`](v1/markshust.sh) drives a Compose project built from [Mark Shust's Docker Magento](https://github.com/markshust/docker-magento) with the services `db`, `redis`, `opensearch`, `phpfpm`, `app` and `runner`. Every service needs a Compose health check, because the adapter waits until the services are healthy. Define `dc`, the Docker Compose command for the project, before sourcing it.
+
+Run the adapter tests with `npm test` from the Core repository root. They run each implementation with `/bin/bash`, the system Bash 3.2 on macOS, and with the Bash found on `PATH`.

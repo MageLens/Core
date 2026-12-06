@@ -4,6 +4,8 @@
   "description": "Shared tools for MageLens projects",
   "license": "Elastic-2.0",
   "files": [
+    "environmentAdapter/v1",
+    "environmentAdapter/README.md",
     "shared-coverage/assets",
     "shared-coverage/lib",
     "shared-coverage/templates",
@@ -16,6 +18,7 @@
     "mustache": "4.2.0"
   },
   "exports": {
+    "./environmentAdapter/v1/markshust.sh": "./environmentAdapter/v1/markshust.sh",
     "./shared-coverage/v1": "./shared-coverage/lib/index.cjs"
   }
 }
