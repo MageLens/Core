@@ -32,5 +32,18 @@ The adapter only reaches the containers. The environment must also provide what 
 ## Implementations
 
 - [`v1/markshust.sh`](v1/markshust.sh) drives a Compose project built from [Mark Shust's Docker Magento](https://github.com/markshust/docker-magento) with the services `db`, `redis`, `opensearch`, `phpfpm`, `app` and `runner`. Every service needs a Compose health check, because the adapter waits until the services are healthy. Define `dc`, the Docker Compose command for the project, before sourcing it.
+- [`v1/warden.sh`](v1/warden.sh) drives a prepared [Warden](https://docs.warden.dev/) project through `warden env`. Set `MAGELENS_WARDEN_PROJECT` to the absolute directory containing its Warden `.env` before using the adapter. Commands can then run from any working directory.
 
 Run the adapter tests with `npm test` from the Core repository root. They run each implementation with `/bin/bash`, the system Bash 3.2 on macOS, and with the Bash found on `PATH`.
+
+### Using Warden
+
+The consuming project supplies the MageLens browser service named `runner`, PHP instrumentation, source and report mounts, and readiness checks in its Warden configuration. `php_exec` uses `php-fpm` and `web_exec` uses `nginx`. Add the runner and service health checks through the project's [Warden override](https://docs.warden.dev/environments/customizing.html). Run Warden global services first and use Docker Compose with `up --wait-timeout`.
+
+```bash
+MAGELENS_WARDEN_PROJECT=/absolute/path/to/shop
+source /path/to/bundled/warden.sh
+start_environment && php_exec php -v
+```
+
+`start_environment` starts the project's enabled services, including its configured cache and search backends. It checks that PHP-FPM, nginx and the runner all report healthy. `restart_php_process` targets PHP-FPM alone. The Warden adapter operates on an existing project. Installation and coverage setup belong to the consumer.

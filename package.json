@@ -19,6 +19,7 @@
   },
   "exports": {
     "./environmentAdapter/v1/markshust.sh": "./environmentAdapter/v1/markshust.sh",
+    "./environmentAdapter/v1/warden.sh": "./environmentAdapter/v1/warden.sh",
     "./shared-coverage/v1": "./shared-coverage/lib/index.cjs"
   }
 }
