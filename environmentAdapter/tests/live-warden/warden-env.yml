@@ -18,8 +18,15 @@ services:
   php-debug:
     profiles: [debug]
   runner:
-    image: ${SMOKE_RUNNER_IMAGE:?Set the MageLens Playwright image digest}
+    # MageLens v1.10.0 release manifest, linux/amd64.
+    image: ghcr.io/magelens/runner-playwright@sha256:c1670bcda29a026d47da561ad3e727dc7a5956972385da48bf9b709c8a90a313
     user: "1000:1000"
     environment:
       HOME: /tmp
     shm_size: 1gb
+    healthcheck:
+      test: ["CMD-SHELL", "xdpyinfo -display \"$$DISPLAY\" >/dev/null && node /opt/magelens/healthcheck.cjs"]
+      interval: 3s
+      timeout: 3s
+      start_period: 10s
+      retries: 20

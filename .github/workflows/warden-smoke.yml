@@ -37,13 +37,7 @@ jobs:
           printf 'WARDEN_DNSMASQ_ENABLE=0\nWARDEN_PHPMYADMIN_ENABLE=0\n' > "$WARDEN_HOME_DIR/.env"
           .warden-cli/bin/warden svc up -d
       - name: Exercise the adapter with the released MageLens browser runner
-        run: |
-          manifest="$RUNNER_TEMP/magelens-images.json"
-          curl -fsSL https://github.com/MageLens/MageLens/releases/download/v1.10.0/images.json -o "$manifest"
-          echo "a2aa33820c53d68f9203794ad5b0d99960738569b7e13c4401da5be67e2529a1  $manifest" | sha256sum --check
-          digest=$(jq -er '.platforms["linux/amd64"]["runner-playwright"].digest | select(test("^sha256:[0-9a-f]{64}$"))' "$manifest")
-          export SMOKE_RUNNER_IMAGE="ghcr.io/magelens/runner-playwright@$digest"
-          bash environmentAdapter/tests/live-warden/smoke.sh
+        run: bash environmentAdapter/tests/live-warden/smoke.sh
       - name: Stop Warden global services
         if: always() && env.WARDEN_HOME_DIR != ''
         run: warden svc down --volumes
