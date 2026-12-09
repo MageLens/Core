@@ -49,3 +49,5 @@ start_environment && php_exec php -v
 ```
 
 `start_environment` starts the project's enabled services, including its configured cache and search backends. It checks that PHP-FPM, nginx and the runner all report healthy. `restart_php_process` restarts the existing PHP-FPM service and polls its health for up to 60 seconds. A missing PHP-FPM container fails the restart. The Warden adapter operates on an existing project. Installation and coverage setup belong to the consumer.
+
+To run the live Ubuntu smoke test on a PR, apply the `run-warden-smoke` label. Remove and reapply the label to test a new commit. The **Live Warden smoke** workflow also supports manual dispatch. It uses Warden's Magento 2 services and the MageLens Playwright image to serve a PHP page through nginx, verify a PHP-only restart, and check cleanup when PHP or the entire project is absent.

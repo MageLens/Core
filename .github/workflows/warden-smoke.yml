@@ -1,0 +1,49 @@
+# Copyright (c)  MageLens
+# SPDX-License-Identifier: Elastic-2.0
+# License: see LICENSE in the repository root.
+
+name: Live Warden smoke
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'run-warden-smoke'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out Warden 0.16.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: wardenenv/warden
+          ref: c627ecc815c3d9c648e618f20af4cb1188b99a15
+          path: .warden-cli
+          persist-credentials: false
+      - name: Start Warden on the disposable host
+        run: |
+          echo "$GITHUB_WORKSPACE/.warden-cli/bin" >> "$GITHUB_PATH"
+          export WARDEN_HOME_DIR="$RUNNER_TEMP/warden-home"
+          export WARDEN_COMPOSER_DIR="$RUNNER_TEMP/warden-composer"
+          printf 'WARDEN_HOME_DIR=%s\nWARDEN_COMPOSER_DIR=%s\n' "$WARDEN_HOME_DIR" "$WARDEN_COMPOSER_DIR" >> "$GITHUB_ENV"
+          mkdir -p "$WARDEN_HOME_DIR" "$WARDEN_COMPOSER_DIR"
+          printf 'WARDEN_DNSMASQ_ENABLE=0\nWARDEN_PHPMYADMIN_ENABLE=0\n' > "$WARDEN_HOME_DIR/.env"
+          .warden-cli/bin/warden svc up -d
+      - name: Exercise the adapter with the released MageLens browser runner
+        run: |
+          manifest="$RUNNER_TEMP/magelens-images.json"
+          curl -fsSL https://github.com/MageLens/MageLens/releases/download/v1.10.0/images.json -o "$manifest"
+          echo "a2aa33820c53d68f9203794ad5b0d99960738569b7e13c4401da5be67e2529a1  $manifest" | sha256sum --check
+          digest=$(jq -er '.platforms["linux/amd64"]["runner-playwright"].digest | select(test("^sha256:[0-9a-f]{64}$"))' "$manifest")
+          export SMOKE_RUNNER_IMAGE="ghcr.io/magelens/runner-playwright@$digest"
+          bash environmentAdapter/tests/live-warden/smoke.sh
+      - name: Stop Warden global services
+        if: always() && env.WARDEN_HOME_DIR != ''
+        run: warden svc down --volumes

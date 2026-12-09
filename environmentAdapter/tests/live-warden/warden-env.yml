@@ -1,0 +1,25 @@
+# Copyright (c)  MageLens
+# SPDX-License-Identifier: Elastic-2.0
+# License: see LICENSE in the repository root.
+
+services:
+  php-fpm:
+    healthcheck:
+      test: ["CMD", "php", "-r", "exit(fsockopen('127.0.0.1', 9000) ? 0 : 1);"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+  nginx:
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/index.php | grep -Fxq 'Warden fpm-fcgi'"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  php-debug:
+    profiles: [debug]
+  runner:
+    image: ${SMOKE_RUNNER_IMAGE:?Set the MageLens Playwright image digest}
+    user: "1000:1000"
+    environment:
+      HOME: /tmp
+    shm_size: 1gb
