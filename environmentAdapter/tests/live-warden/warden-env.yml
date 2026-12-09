@@ -1,0 +1,32 @@
+# Copyright (c)  MageLens
+# SPDX-License-Identifier: Elastic-2.0
+# License: see LICENSE in the repository root.
+
+services:
+  php-fpm:
+    healthcheck:
+      test: ["CMD", "php", "-r", "exit(fsockopen('127.0.0.1', 9000) ? 0 : 1);"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+  nginx:
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/index.php | grep -Fxq 'Warden fpm-fcgi'"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  php-debug:
+    profiles: [debug]
+  runner:
+    # MageLens v1.10.0 release manifest, linux/amd64.
+    image: ghcr.io/magelens/runner-playwright@sha256:c1670bcda29a026d47da561ad3e727dc7a5956972385da48bf9b709c8a90a313
+    user: "1000:1000"
+    environment:
+      HOME: /tmp
+    shm_size: 1gb
+    healthcheck:
+      test: ["CMD-SHELL", "xdpyinfo -display \"$$DISPLAY\" >/dev/null && node /opt/magelens/healthcheck.cjs"]
+      interval: 3s
+      timeout: 3s
+      start_period: 10s
+      retries: 20

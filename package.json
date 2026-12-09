@@ -1,6 +1,6 @@
 {
   "name": "@magelens/core",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Shared tools for MageLens projects",
   "license": "Elastic-2.0",
   "files": [
@@ -19,6 +19,7 @@
   },
   "exports": {
     "./environmentAdapter/v1/markshust.sh": "./environmentAdapter/v1/markshust.sh",
+    "./environmentAdapter/v1/warden.sh": "./environmentAdapter/v1/warden.sh",
     "./shared-coverage/v1": "./shared-coverage/lib/index.cjs"
   }
 }
