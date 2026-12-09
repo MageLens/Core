@@ -38,6 +38,8 @@ Run the adapter tests with `npm test` from the Core repository root. They run ea
 
 ### Using Warden
 
+Select the actual Warden project root. If its `.env` is a symlink, each link must point to a file in that same directory.
+
 The consuming project supplies the MageLens browser service named `runner`, PHP instrumentation, source and report mounts, and readiness checks in its Warden configuration. `php_exec` uses `php-fpm` and `web_exec` uses `nginx`. Add the runner and service health checks through the project's [Warden override](https://docs.warden.dev/environments/customizing.html). Run Warden global services first and use Docker Compose with `up --wait-timeout`.
 
 ```bash
@@ -46,4 +48,4 @@ source /path/to/bundled/warden.sh
 start_environment && php_exec php -v
 ```
 
-`start_environment` starts the project's enabled services, including its configured cache and search backends. It checks that PHP-FPM, nginx and the runner all report healthy. `restart_php_process` targets PHP-FPM alone. The Warden adapter operates on an existing project. Installation and coverage setup belong to the consumer.
+`start_environment` starts the project's enabled services, including its configured cache and search backends. It checks that PHP-FPM, nginx and the runner all report healthy. `restart_php_process` restarts the existing PHP-FPM service and polls its health for up to 60 seconds. A missing PHP-FPM container fails the restart. The Warden adapter operates on an existing project. Installation and coverage setup belong to the consumer.

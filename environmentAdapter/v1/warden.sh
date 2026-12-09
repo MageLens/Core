@@ -9,9 +9,26 @@ warden_env() (
         printf '%s\n' 'Set MAGELENS_WARDEN_PROJECT to the absolute Warden project root.' >&2
         return 1
     fi
-    cd -- "$MAGELENS_WARDEN_PROJECT" || return
+    unset CDPATH
+    cd -P -- "$MAGELENS_WARDEN_PROJECT" || return
     # Warden searches parent directories. Never fall through to a different project.
-    if [[ ! -f .env ]] || ! grep -q '^WARDEN_ENV_NAME=' .env || ! grep -q '^WARDEN_ENV_TYPE=' .env; then
+    if [[ ! -f .env ]]; then
+        printf '%s\n' 'The selected directory needs a Warden project .env.' >&2
+        return 1
+    fi
+    local env_file=./.env link_dir project_root=$PWD
+    while [[ -L "$env_file" ]]; do
+        env_file=$(readlink "$env_file") || return
+        [[ "$env_file" == /* ]] || env_file=./$env_file
+        link_dir=$(dirname "$env_file") || return
+        # Warden changes directory to the link's parent. Check both the filesystem
+        # target and Warden's logical cd (they can differ for symlinks with "..").
+        if [[ ! "$link_dir" -ef . ]] || ! (cd -- "$link_dir" && [[ . -ef "$project_root" ]]); then
+            printf '%s\n' 'Select the Warden root directly. Its .env link must stay in the selected Warden project root.' >&2
+            return 1
+        fi
+    done
+    if ! grep -q '^WARDEN_ENV_NAME=' .env || ! grep -q '^WARDEN_ENV_TYPE=' .env; then
         printf '%s\n' 'The selected directory needs a Warden project .env.' >&2
         return 1
     fi
@@ -38,15 +55,29 @@ runner_exec() { warden_exec runner "$@"; }
 
 # Compose --wait accepts running containers without a health check, including stock Warden services.
 warden_require_healthy() {
-    local service states state
+    local timeout=$1 service states state deadline pending
+    shift
     for service in "$@"; do
-        states=$(warden_env ps --format '{{.State}} {{.Health}}' "$service") || return
-        while IFS= read -r state; do
-            if [[ "$state" != 'running healthy' ]]; then
-                printf 'MageLens requires a running %s service with a passing health check.\n' "$service" >&2
+        deadline=$((SECONDS + timeout))
+        while :; do
+            states=$(warden_env ps --format '{{.State}} {{.Health}}' "$service") || return
+            pending=0
+            while IFS= read -r state; do
+                case "$state" in
+                    'running healthy') ;;
+                    'running starting'|'running unhealthy') pending=1 ;;
+                    *)
+                        printf 'MageLens requires a running %s service with a health check.\n' "$service" >&2
+                        return 1 ;;
+                esac
+            done <<< "$states"
+            (( pending )) || break
+            if (( SECONDS >= deadline )); then
+                printf '%s failed to report healthy within %s seconds.\n' "$service" "$timeout" >&2
                 return 1
             fi
-        done <<< "$states"
+            sleep 1 || return
+        done
     done
 }
 
@@ -61,7 +92,7 @@ start_environment() {
     done
 
     # Start the configured stack, including the project's chosen cache and search services.
-    if warden_env up -d --wait --wait-timeout 180 && warden_require_healthy php-fpm nginx runner; then
+    if warden_env up -d --wait --wait-timeout 180 && warden_require_healthy 0 php-fpm nginx runner; then
         return 0
     fi
     warden_env logs --tail 80 php-fpm nginx runner >&2 || true
@@ -70,6 +101,5 @@ start_environment() {
 
 restart_php_process() {
     warden_env restart --no-deps -t 60 php-fpm || return
-    warden_env up -d --no-deps --wait --wait-timeout 60 php-fpm || return
-    warden_require_healthy php-fpm
+    warden_require_healthy 60 php-fpm
 }

@@ -82,6 +82,33 @@ for (const shell of shells) {
         }
     });
 
+    test(`${shell}: a linked .env must keep Warden inside the selected project`, t => {
+        const {project, run} = fixture(t, shell);
+        const nested = path.join(project, 'nested');
+        const config = path.join(nested, '.env');
+        fs.mkdirSync(nested);
+        const select = 'MAGELENS_WARDEN_PROJECT="$MAGELENS_WARDEN_PROJECT/nested"\n';
+        fs.symlinkSync('../.env', path.join(nested, 'env-link'));
+        for (const target of ['../.env', path.join(project, '.env'), 'env-link']) {
+            fs.symlinkSync(target, config);
+            for (const command of ['php_exec true', 'start_environment', 'restart_php_process']) {
+                const result = run(select + command);
+                assert.equal(result.status, 1, target);
+                assert.match(result.stderr, /selected Warden project/);
+                assert.deepEqual(result.calls, []);
+            }
+            fs.unlinkSync(config);
+        }
+
+        const original = path.join(project, '.env');
+        fs.renameSync(original, path.join(project, 'env.local'));
+        fs.symlinkSync('./env.local', path.join(project, 'selected config'));
+        fs.symlinkSync('selected config', original);
+        const result = run('php_exec true');
+        assert.equal(result.status, 0, result.stderr);
+        assert.deepEqual(result.calls, [['env', 'exec', '-T', 'php-fpm', 'true']]);
+    });
+
     test(`${shell}: startup uses the configured Warden stack and checks all three coverage services`, t => {
         const {run} = fixture(t, shell);
         const result = run('start_environment', {ps: {'php-fpm': 'running healthy\nrunning healthy'}});
@@ -114,18 +141,28 @@ for (const shell of shells) {
 
     test(`${shell}: restart waits for PHP only and preserves Warden failure status`, t => {
         const {run} = fixture(t, shell);
-        const expected = [
-            ['env', 'restart', '--no-deps', '-t', '60', 'php-fpm'],
-            ['env', 'up', '-d', '--no-deps', '--wait', '--wait-timeout', '60', 'php-fpm'],
-            ['env', 'ps', '--format', '{{.State}} {{.Health}}', 'php-fpm']
-        ];
+        const restart = ['env', 'restart', '--no-deps', '-t', '60', 'php-fpm'];
+        const ps = ['env', 'ps', '--format', '{{.State}} {{.Health}}', 'php-fpm'];
+        const expected = [restart, ps];
         for (const [responses, status, count] of [
-            [{}, 0, 3], [{restart: {status: 12}}, 12, 1], [{up: {status: 3}}, 3, 2],
-            [{ps: {'php-fpm': 'running starting'}}, 1, 3]
+            [{}, 0, 2], [{restart: {status: 12}}, 12, 1], [{ps: {status: 3}}, 3, 2],
+            [{ps: {'php-fpm': ''}}, 1, 2], [{ps: {'php-fpm': 'running '}}, 1, 2]
         ]) {
             const result = run('restart_php_process', responses);
             assert.equal(result.status, status);
             assert.deepEqual(result.calls, expected.slice(0, count));
         }
+
+        for (const health of ['starting', 'unhealthy']) {
+            const responses = {ps: {'php-fpm': 'running healthy\nrunning ' + health}};
+            const recovers = run("sleep() { export RESPONSES='{}'; }\nrestart_php_process", responses);
+            assert.equal(recovers.status, 0, recovers.stderr);
+            assert.deepEqual(recovers.calls, [restart, ps, ps]);
+        }
+        const timeout = run('sleep() { SECONDS=$((SECONDS + 60)); }\nrestart_php_process',
+            {ps: {'php-fpm': 'running starting'}});
+        assert.equal(timeout.status, 1);
+        assert.match(timeout.stderr, /60 seconds/);
+        assert.deepEqual(timeout.calls, [restart, ps, ps]);
     });
 }
