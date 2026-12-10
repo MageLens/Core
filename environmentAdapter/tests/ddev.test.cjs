@@ -26,7 +26,9 @@ function fixture(t, shell) {
 const fs = require('node:fs');
 const {spawnSync} = require('node:child_process');
 const args = process.argv.slice(2);
-fs.appendFileSync(process.env.CALL_LOG, JSON.stringify({cwd: process.cwd(), args}) + '\\n');
+// DDEV 1.25 allocates a TTY for exec when both its stdin and its stdout are terminals.
+const tty = Boolean(process.stdin.isTTY && process.stdout.isTTY);
+fs.appendFileSync(process.env.CALL_LOG, JSON.stringify({cwd: process.cwd(), args, tty}) + '\\n');
 const responses = JSON.parse(process.env.RESPONSES);
 const response = responses[args[0] === 'exec' ? args.at(-1) : args[0]] || {};
 if (args[0] === 'logs') console.log('service diagnostics');
@@ -45,17 +47,22 @@ if (args[0] === 'exec' && response.status === undefined) {
 }
 `;
     fs.writeFileSync(path.join(dir, 'ddev'), mock, {mode: 0o755});
-    function run(script, responses = {}) {
+    function run(script, responses = {}, terminal = false) {
         fs.writeFileSync(log, '');
-        const result = spawnSync(shell, ['-c', 'set -euo pipefail\nMAGELENS_DDEV_PROJECT="$PWD/my shop"\nsource "$ADAPTER"\n' + script], {
-            cwd: dir, encoding: 'utf8', input: 'from stdin\n', timeout: 10000,
+        const body = path.join(dir, 'script');
+        fs.writeFileSync(body, 'set -euo pipefail\nMAGELENS_DDEV_PROJECT="$PWD/my shop"\nsource "$ADAPTER"\n' + script);
+        // script(1) gives the commands a terminal as stdin and stdout, as in an interactive shell.
+        const command = !terminal ? [shell, [body]] : process.platform === 'darwin'
+            ? ['script', ['-q', '/dev/null', shell, body]] : ['script', ['-qec', `'${shell}' '${body}'`, '/dev/null']];
+        const result = spawnSync(command[0], command[1], {
+            cwd: dir, encoding: 'utf8', input: terminal ? undefined : 'from stdin\n', stdio: terminal ? ['ignore', 'pipe', 'pipe'] : 'pipe', timeout: 10000,
             env: {...process.env, PATH: dir + path.delimiter + process.env.PATH, ADAPTER: adapter.split(path.sep).join('/'),
                 CALL_LOG: log, RESPONSES: JSON.stringify(responses)}
         });
         assert.ifError(result.error);
         const calls = fs.readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
         for (const call of calls) assert.equal(call.cwd, project);
-        return {...result, calls: calls.map(call => call.args)};
+        return {...result, calls: calls.map(call => call.args), ttys: calls.map(call => call.tty)};
     }
     return {project, run};
 }
@@ -141,5 +148,13 @@ for (const shell of shells) {
         const result = run('restart_php_process', {"'env' '--' 'supervisorctl' 'restart' 'php-fpm' ": {status: 7}});
         assert.equal(result.status, 7);
         assert.equal(result.calls.length, 1);
+    });
+
+    test(`${shell}: commands run without a TTY from an interactive terminal and keep their status`, t => {
+        const {run} = fixture(t, shell);
+        const result = run("php_exec sh -c 'echo out; exit 7' || echo \"status $?\"", {}, true);
+        assert.equal(result.status, 0, result.stdout + result.stderr);
+        assert.match(result.stdout, /out\r?\nstatus 7/);
+        assert.deepEqual(result.ttys, [false]);
     });
 }
