@@ -1,9 +1,11 @@
 {
   "name": "@magelens/core",
-  "version": "0.3.0",
+  "version": "0.4.0-browser-runner.1",
   "description": "Shared tools for MageLens projects",
   "license": "Elastic-2.0",
   "files": [
+    "browser-runner/v1",
+    "browser-runner/README.md",
     "environmentAdapter/v1",
     "environmentAdapter/README.md",
     "shared-coverage/assets",
@@ -18,9 +20,19 @@
     "mustache": "4.2.0"
   },
   "exports": {
+    "./browser-runner/v1": "./browser-runner/v1/index.cjs",
+    "./browser-runner/v1/*.sh": "./browser-runner/v1/*.sh",
     "./environmentAdapter/v1/markshust.sh": "./environmentAdapter/v1/markshust.sh",
     "./environmentAdapter/v1/warden.sh": "./environmentAdapter/v1/warden.sh",
     "./environmentAdapter/v1/ddev.sh": "./environmentAdapter/v1/ddev.sh",
     "./shared-coverage/v1": "./shared-coverage/lib/index.cjs"
+  },
+  "peerDependencies": {
+    "cypress": "16.6.0"
+  },
+  "peerDependenciesMeta": {
+    "cypress": {
+      "optional": true
+    }
   }
 }
