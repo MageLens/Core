@@ -22,7 +22,7 @@ For host-side Linux checks, run `bash node_modules/@magelens/core/browser-runner
 
 ## Verify the build
 
-Run `bash node_modules/@magelens/core/browser-runner/check-container.sh IMAGE` to test graceful and forced restarts. Add `--cypress-regressions` for a Cypress image. In a running container, use `node /opt/magelens/browser-smoke.cjs` or `node /opt/magelens/regressions/run.cjs [OUTPUT_DIRECTORY]`. The suite selects its own spec and restores the original base URL and spec pattern. It writes `coverage/cypress-runner-results.json` only after checking the spec path, all eleven test titles and passing outcomes, Chrome version and Cypress build.
+Run `bash node_modules/@magelens/core/browser-runner/check-container.sh IMAGE` to test graceful and forced restarts. Add `--cypress-regressions` for a Cypress image. In a running container, use `node /opt/magelens/browser-smoke.cjs` or `node /opt/magelens/regressions/run.cjs [OUTPUT_DIRECTORY]`. Cypress smoke checks and regression runs in one Node process run one at a time. Each selects its own spec, verifies the test names and outcomes, and restores the original base URL and spec pattern even on failure. The regression suite writes `coverage/cypress-runner-results.json` only after checking the spec path, all eleven test titles and passing outcomes, Chrome version and Cypress build.
 
 Run `verifyInstalled()` from the directory that loads Cypress. Core uses the project's Cypress CLI to resolve the cache, honors an explicit binary override and checks the metadata beside the resolved executable. A redirected binary without matching metadata fails before tests start.
 

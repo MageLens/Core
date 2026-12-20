@@ -7,6 +7,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {startFixture} = require('./server.cjs');
+const {serializeCheck, runSpec, verifyExecution} = require('../cypress-spec.cjs');
 const {verifyInstalled, source, provenance} = require('../cypress-source/provenance.cjs');
 const {verifyChrome} = require('../chrome.cjs');
 const titles = Object.values(require('./titles'));
@@ -23,34 +24,10 @@ function verifyRegressions(report, {chromeVersion, architecture = process.arch} 
     }, 'Incomplete runner regressions or stale source build');
 }
 
-async function runAgainstFixture(cypress, fixture, project) {
-    const previous = {CYPRESS_BASE_URL: process.env.CYPRESS_BASE_URL, CYPRESS_SPEC_PATTERN: process.env.CYPRESS_SPEC_PATTERN};
-    try {
-        // Cypress applies the environment pattern even to explicitly selected specs.
-        // Isolate both the shop URL and spec selection for this project.
-        process.env.CYPRESS_BASE_URL = fixture.baseUrl;
-        process.env.CYPRESS_SPEC_PATTERN = spec;
-        return await cypress.run({
-            project, spec: path.join(project, spec), browser: 'chrome-for-testing', headed: true,
-            runnerUi: process.env.MAGELENS_CYPRESS_RUNNER_UI !== 'false'
-        });
-    } finally {
-        for (const [key, value] of Object.entries(previous)) {
-            if (value === undefined) delete process.env[key];
-            else process.env[key] = value;
-        }
-    }
+function runAgainstFixture(cypress, fixture, project) {
+    return runSpec(cypress, {project, spec, baseUrl: fixture.baseUrl, runnerUi: process.env.MAGELENS_CYPRESS_RUNNER_UI !== 'false'});
 }
-function verifyExecution(result, project) {
-    assert.ok(!result.failures, result.message || 'Cypress failed to run');
-    assert.equal(result.runs?.length, 1, 'Expected exactly one regression spec');
-    const [run] = result.runs;
-    assert.equal(run.spec.absolute, path.join(project, spec), 'Unexpected regression spec');
-    assert.equal(run.spec.relative, spec, 'Unexpected regression spec');
-    assert.ok(!run.error, 'Cypress reported a spec error');
-    assert.deepEqual(run.tests.map(({title, state}) => ({title, state})),
-        titles.map(title => ({title: [title], state: 'passed'})), 'Unexpected regression tests or outcomes');
-}
+
 async function runRegressions(directory = 'coverage') {
     const output = path.resolve(directory, 'cypress-runner-results.json');
     fs.mkdirSync(path.dirname(output), {recursive: true});
@@ -69,7 +46,7 @@ async function runRegressions(directory = 'coverage') {
         }));
         const runnerRequire = require('node:module').createRequire(path.resolve('package.json'));
         const result = await runAgainstFixture(runnerRequire('cypress'), fixture, project);
-        verifyExecution(result, project);
+        verifyExecution(result, project, spec, titles);
         const report = {schema, ...Object.fromEntries(['browserName', 'browserVersion', 'cypressVersion',
             'totalTests', 'totalPassed', 'totalFailed', 'totalPending', 'totalSkipped'].map(key => [key, result[key]])), build};
         verifyRegressions(report);
@@ -80,5 +57,10 @@ async function runRegressions(directory = 'coverage') {
         fs.rmSync(project, {recursive: true, force: true});
     }
 }
-if (require.main === module) runRegressions(process.argv[2]).catch(error => {console.error(error); process.exitCode = 1;});
-module.exports = {runAgainstFixture, runRegressions, verifyRegressions};
+
+module.exports = {
+    runAgainstFixture: serializeCheck(runAgainstFixture),
+    runRegressions: serializeCheck(runRegressions),
+    verifyRegressions
+};
+if (require.main === module) module.exports.runRegressions(process.argv[2]).catch(error => {console.error(error); process.exitCode = 1;});

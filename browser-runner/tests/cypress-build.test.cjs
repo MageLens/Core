@@ -84,14 +84,97 @@ test('provenance follows the selected cache, binary overrides and executable lin
     assert.throws(() => verifyInstalled(), /missing or stale/);
 });
 
-function passingRun(spec) {
-    const tests = Object.values(require('../regressions/titles')).map(title => ({title: [title], state: 'passed'}));
+function passingRun(spec, titles = Object.values(require('../regressions/titles'))) {
+    const tests = titles.map(title => ({title: [title], state: 'passed'}));
     return {
         browserName: 'chrome-for-testing', browserVersion: process.env.CHROME_VERSION, cypressVersion: source.version,
-        totalTests: 11, totalPassed: 11, totalFailed: 0, totalPending: 0, totalSkipped: 0,
-        runs: [{spec: {absolute: spec, relative: 'runner.cy.js'}, tests}]
+        totalTests: tests.length, totalPassed: tests.length, totalFailed: 0, totalPending: 0, totalSkipped: 0,
+        runs: [{spec: {absolute: spec, relative: path.basename(spec)}, tests}]
     };
 }
+
+test('recovery requires the isolated smoke spec and its one passing browser test', async t => {
+    const {cypress} = projectFixture(t);
+    const smoke = require('../browser-smoke.cjs');
+    process.env.MAGELENS_RUNNER = 'cypress';
+    process.env.CYPRESS_BASE_URL = 'https://store.invalid';
+    process.env.CYPRESS_SPEC_PATTERN = '/unrelated.cy.js';
+    const recovery = ({project, spec, config}) => {
+        assert.equal(spec, path.join(project, 'recovery.cy.js'));
+        assert.equal(process.env.CYPRESS_SPEC_PATTERN, 'recovery.cy.js');
+        assert.equal(process.env.CYPRESS_BASE_URL, undefined);
+        assert.equal(config.baseUrl, null);
+        return passingRun(spec, ['recovers the visible Chrome browser']);
+    };
+    cypress.run = recovery;
+    await smoke();
+    assert.equal(process.env.CYPRESS_BASE_URL, 'https://store.invalid');
+    assert.equal(process.env.CYPRESS_SPEC_PATTERN, '/unrelated.cy.js');
+
+    for (const change of [
+        run => { run.spec.absolute = '/unrelated.cy.js'; },
+        run => { run.spec.relative = 'unrelated.cy.js'; },
+        run => { run.tests[0].title = ['some other passing test']; },
+        run => { run.tests[0].state = 'failed'; },
+        run => { run.tests = []; }
+    ]) {
+        cypress.run = options => {
+            const result = recovery(options);
+            change(result.runs[0]);
+            return result;
+        };
+        await assert.rejects(smoke(), /Unexpected Cypress/);
+    }
+    assert.equal(process.env.CYPRESS_BASE_URL, 'https://store.invalid');
+    assert.equal(process.env.CYPRESS_SPEC_PATTERN, '/unrelated.cy.js');
+});
+
+test('overlapping fixture checks restore the environment and continue after rejection', async t => {
+    const {cypress} = projectFixture(t);
+    const {runAgainstFixture} = require('../regressions/run.cjs');
+    const environment = () => [process.env.CYPRESS_BASE_URL, process.env.CYPRESS_SPEC_PATTERN];
+    for (const supplied of [false, true]) {
+        if (supplied) {
+            process.env.CYPRESS_BASE_URL = 'https://store.invalid';
+            process.env.CYPRESS_SPEC_PATTERN = 'store.cy.js';
+        } else {
+            delete process.env.CYPRESS_BASE_URL;
+            delete process.env.CYPRESS_SPEC_PATTERN;
+        }
+        const original = environment();
+        const calls = [];
+        cypress.run = async ({project}) => {
+            calls.push([project, ...environment()]);
+            await new Promise(resolve => setImmediate(resolve));
+            calls.push([project, ...environment()]);
+            if (project === '/first') throw new Error('first run failed');
+            return 'second run passed';
+        };
+        const first = runAgainstFixture(cypress, {baseUrl: 'http://localhost:8123'}, '/first');
+        const second = runAgainstFixture(cypress, {baseUrl: 'http://localhost:8124'}, '/second');
+        await Promise.all([assert.rejects(first, /first run failed/), second.then(value => assert.equal(value, 'second run passed'))]);
+        const a = ['/first', 'http://localhost:8123', 'runner.cy.js'];
+        const b = ['/second', 'http://localhost:8124', 'runner.cy.js'];
+        assert.deepEqual(calls, [a, a, b, b]);
+        assert.deepEqual(environment(), original);
+    }
+});
+
+test('overlapping public calls serialize fixture and report lifetimes even with the same destination', async t => {
+    const {cypress} = projectFixture(t);
+    const previous = [process.env.CYPRESS_BASE_URL, process.env.CYPRESS_SPEC_PATTERN];
+    const projects = new Set();
+    cypress.run = async ({project, spec}) => {
+        for (const previous of projects) assert.equal(fs.existsSync(previous), false);
+        projects.add(project);
+        await new Promise(resolve => setImmediate(resolve));
+        return passingRun(spec);
+    };
+    await Promise.all([runRegressions(), runRegressions()]);
+    assert.equal(projects.size, 2);
+    assert.deepEqual([process.env.CYPRESS_BASE_URL, process.env.CYPRESS_SPEC_PATTERN], previous);
+    assert.equal(JSON.parse(fs.readFileSync('coverage/cypress-runner-results.json')).totalPassed, 11);
+});
 
 test('only the bundled spec and all eleven expected passing tests can produce evidence', async t => {
     const {cypress, metadata} = projectFixture(t);
