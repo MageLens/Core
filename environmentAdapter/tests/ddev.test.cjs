@@ -47,7 +47,7 @@ if (args[0] === 'exec' && response.status === undefined) {
 }
 `;
     fs.writeFileSync(path.join(dir, 'ddev'), mock, {mode: 0o755});
-    function run(script, responses = {}, terminal = false) {
+    function run(script, responses = {}, {terminal = false, input} = {}) {
         fs.writeFileSync(log, '');
         const body = path.join(dir, 'script');
         fs.writeFileSync(body, 'set -euo pipefail\nMAGELENS_DDEV_PROJECT="$PWD/my shop"\nsource "$ADAPTER"\n' + script);
@@ -55,7 +55,7 @@ if (args[0] === 'exec' && response.status === undefined) {
         const command = !terminal ? [shell, [body]] : process.platform === 'darwin'
             ? ['script', ['-q', '/dev/null', shell, body]] : ['script', ['-qec', `'${shell}' '${body}'`, '/dev/null']];
         const result = spawnSync(command[0], command[1], {
-            cwd: dir, encoding: 'utf8', input: terminal ? undefined : 'from stdin\n', stdio: terminal ? ['ignore', 'pipe', 'pipe'] : 'pipe', timeout: 10000,
+            cwd: dir, encoding: 'utf8', input, stdio: terminal ? ['ignore', 'pipe', 'pipe'] : 'pipe', timeout: 10000,
             env: {...process.env, PATH: dir + path.delimiter + process.env.PATH, ADAPTER: adapter.split(path.sep).join('/'),
                 CALL_LOG: log, RESPONSES: JSON.stringify(responses)}
         });
@@ -75,7 +75,7 @@ for (const shell of shells) {
             "php_exec -e 'LABEL=two words' -e 'B=$HOME' sh -c 'printf \"[%s]\" \"$LABEL\" \"$B\" \"$1\"' sh '*' ",
             'web_exec cat',
             '[[ "$PWD" == "$before" ]]'
-        ].join('\n'));
+        ].join('\n'), {}, {input: 'from stdin\n'});
         assert.equal(result.status, 0, result.stderr);
         assert.equal(result.stdout, '[two words][$HOME][*]from stdin\n');
         assert.deepEqual(result.calls.map(call => call.slice(0, 3)), [['exec', '-s', 'web'], ['exec', '-s', 'web']]);
@@ -152,7 +152,7 @@ for (const shell of shells) {
 
     test(`${shell}: commands run without a TTY from an interactive terminal and keep their status`, t => {
         const {run} = fixture(t, shell);
-        const result = run("php_exec sh -c 'echo out; exit 7' || echo \"status $?\"", {}, true);
+        const result = run("php_exec sh -c 'echo out; exit 7' || echo \"status $?\"", {}, {terminal: true});
         assert.equal(result.status, 0, result.stdout + result.stderr);
         assert.match(result.stdout, /out\r?\nstatus 7/);
         assert.deepEqual(result.ttys, [false]);
