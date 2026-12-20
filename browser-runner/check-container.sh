@@ -22,7 +22,6 @@ docker run --rm --network none --user 65534:65534 --workdir /tmp --env HOME=/tmp
         fs.rmSync(root, {recursive: true, force: true});
     }
 '
-container="magelens-runner-check-$$"
 cleanup() {
     local result=$?
     trap - EXIT
@@ -30,15 +29,17 @@ cleanup() {
     docker rm -f "$container" >/dev/null 2>&1 || true
     exit "$result"
 }
-trap cleanup EXIT
 mounts=()
 if [[ "${2:-}" == --cypress-regressions ]]; then
     mkdir -p coverage
     mounts=(--mount "type=bind,source=$PWD/coverage,target=/workspace/coverage")
 fi
-docker run -d --name "$container" --init --user "$(id -u):$(id -g)" \
+container=$(docker create --init --user "$(id -u):$(id -g)" \
     --env HOME=/tmp --env DISPLAY=:107 --env CYPRESS_BASE_URL=https://storefront.invalid --shm-size=1g \
-    ${mounts[@]+"${mounts[@]}"} "$1" >/dev/null
+    ${mounts[@]+"${mounts[@]}"} "$1")
+[[ "$container" =~ ^[0-9a-f]{64}$ ]] || { echo 'Docker returned an invalid container ID.' >&2; exit 1; }
+trap cleanup EXIT
+docker start "$container" >/dev/null
 ready() {
     local state
     for attempt in {1..30}; do

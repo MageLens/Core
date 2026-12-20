@@ -15,12 +15,16 @@ function fingerprint(root) {
 }
 function synchronize(root = '/workspace', bundled = '/opt/magelens-dependencies', execute = execFileSync) {
     const target = path.join(root, 'node_modules');
+    const existing = fs.lstatSync(target, {throwIfNoEntry: false});
+    if (existing && !existing.isDirectory()) throw new Error('node_modules must be a directory. Refusing a symlink or file');
     const marker = path.join(target, '.magelens-dependencies');
+    const previous = fs.lstatSync(marker, {throwIfNoEntry: false});
+    if (previous && !previous.isFile()) throw new Error('Invalid dependency marker');
     const expected = fingerprint(root);
     // Include Node ABI/architecture so reused volumes cannot retain native modules.
     const identity = `${expected}:${process.platform}:${process.arch}:${process.versions.modules}`;
-    if (fs.existsSync(marker) && fs.readFileSync(marker, 'utf8') === identity) return 'unchanged';
-    fs.mkdirSync(target, {recursive: true});
+    if (previous && fs.readFileSync(marker, 'utf8') === identity) return 'unchanged';
+    if (!existing) fs.mkdirSync(target);
     // Remove only entries of the dependency volume, never the mounted directory itself.
     for (const entry of fs.readdirSync(target)) fs.rmSync(path.join(target, entry), {recursive: true, force: true});
     if (fingerprint(bundled) === expected) {
@@ -28,7 +32,7 @@ function synchronize(root = '/workspace', bundled = '/opt/magelens-dependencies'
     } else {
         execute('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], {cwd: root, stdio: 'inherit'});
     }
-    fs.writeFileSync(marker, identity);
+    fs.writeFileSync(marker, identity, {flag: 'wx'});
     return fingerprint(bundled) === expected ? 'bundled' : 'installed';
 }
 module.exports = {fingerprint, synchronize};

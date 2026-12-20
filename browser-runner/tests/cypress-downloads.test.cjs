@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const {retryDownload, prepareElectron} = require('../v1/cypress-source/prepare-electron.cjs');
+const {retryDownload, prepareElectron} = require('../cypress-source/prepare-electron.cjs');
 
 test('Electron downloads recover only from transient transport failures and stay bounded', async () => {
     for (const failure of [{response: {statusCode: 504}}, {code: 'ECONNRESET'}]) {

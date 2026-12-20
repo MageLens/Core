@@ -6,19 +6,19 @@
 # Run after npm ci in the image. /workspace and node_modules are mounted over at startup.
 set -euo pipefail
 runner=$(cd "$(dirname "$0")" && pwd)
-core=$(cd "$runner/../.." && pwd)
+core=$(cd "$runner/.." && pwd)
 mkdir -p /opt/core/browser-runner
 cp "$core/package.json" /opt/core/
-cp -R "$runner" /opt/core/browser-runner/v1
-ln -s /opt/core/browser-runner/v1 /opt/magelens
+cp -R "$runner"/{*.cjs,*.sh,cypress-source,regressions} /opt/core/browser-runner/
+ln -s /opt/core/browser-runner /opt/magelens
 case "$MAGELENS_RUNNER" in
     cypress)
-        node -e 'require("@magelens/core/browser-runner/v1").verifyCypress(require("cypress/package.json").version)'
+        node -e 'require("@magelens/core/browser-runner").verifyCypress(require("cypress/package.json").version)'
         bash "$runner/install-desktop.sh" curl unzip ca-certificates libgtk-3-0 libgbm1 libasound2 \
             libnss3 libatk-bridge2.0-0 libxss1 libxtst6 libnotify4 fonts-liberation xauth
         bash "$runner/install-cypress-dictionary.sh"
         chmod -R a+rwX /opt/cypress
-        node -e 'require("@magelens/core/browser-runner/v1").verifyInstalled()'
+        node -e 'require("@magelens/core/browser-runner").verifyInstalled()'
         ;;
     playwright)
         bash "$runner/install-desktop.sh" curl unzip ca-certificates

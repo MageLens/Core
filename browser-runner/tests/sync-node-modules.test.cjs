@@ -10,7 +10,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {execFileSync} = require('node:child_process');
-const {synchronize} = require('../v1/sync-node-modules.cjs');
+const {synchronize} = require('../sync-node-modules.cjs');
 function temporary(t) {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'node-modules-'));
     t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
@@ -57,4 +57,33 @@ test('custom locks install once; failures never mark an incomplete dependency vo
     assert.equal(synchronize(project, bundled, execute), 'installed');
     assert.equal(synchronize(project, bundled, execute), 'unchanged');
     assert.equal(calls, 2);
+});
+
+test('a symlinked dependency volume cannot reuse a marker or clear an unrelated directory', t => {
+    const {project, bundled} = dependencyFixture(t);
+    const target = path.join(project, 'node_modules');
+    const outside = path.join(temporary(t), 'unrelated');
+    synchronize(project, bundled);
+    fs.renameSync(target, outside);
+    fs.symlinkSync(outside, target, 'dir');
+    const sync = () => synchronize(project, bundled, () => assert.fail('Unexpected install'));
+    assert.throws(sync, /node_modules must be a directory/);
+    fs.unlinkSync(path.join(outside, '.magelens-dependencies'));
+    assert.throws(sync, /node_modules must be a directory/);
+    assert.equal(fs.readFileSync(path.join(outside, 'module'), 'utf8'), 'bundled');
+    assert.equal(fs.readlinkSync(target), outside);
+});
+
+test('reject a linked marker and a broken directory link before any writes', t => {
+    const {project, bundled} = dependencyFixture(t);
+    const target = path.join(project, 'node_modules');
+    const marker = path.join(target, '.magelens-dependencies');
+    const outside = path.join(temporary(t), 'missing');
+    fs.symlinkSync(outside, marker);
+    assert.throws(() => synchronize(project, bundled), /Invalid dependency marker/);
+    assert.equal(fs.readFileSync(path.join(target, 'module'), 'utf8'), 'project');
+    fs.renameSync(target, target + '.old');
+    fs.symlinkSync(outside, target, 'dir');
+    assert.throws(() => synchronize(project, bundled), /node_modules must be a directory/);
+    assert.equal(fs.existsSync(outside), false);
 });

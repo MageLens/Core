@@ -4,7 +4,11 @@
   "description": "Shared tools for MageLens projects",
   "license": "Elastic-2.0",
   "files": [
-    "browser-runner/v1",
+    "browser-runner/*.cjs",
+    "browser-runner/*.sh",
+    "browser-runner/Dockerfile",
+    "browser-runner/cypress-source",
+    "browser-runner/regressions",
     "browser-runner/README.md",
     "environmentAdapter/v1",
     "environmentAdapter/README.md",
@@ -20,8 +24,10 @@
     "mustache": "4.2.0"
   },
   "exports": {
-    "./browser-runner/v1": "./browser-runner/v1/index.cjs",
-    "./browser-runner/v1/*.sh": "./browser-runner/v1/*.sh",
+    "./browser-runner": "./browser-runner/index.cjs",
+    "./browser-runner/*.sh": "./browser-runner/*.sh",
+    "./browser-runner/v1": "./browser-runner/index.cjs",
+    "./browser-runner/v1/*.sh": "./browser-runner/*.sh",
     "./environmentAdapter/v1/markshust.sh": "./environmentAdapter/v1/markshust.sh",
     "./environmentAdapter/v1/warden.sh": "./environmentAdapter/v1/warden.sh",
     "./environmentAdapter/v1/ddev.sh": "./environmentAdapter/v1/ddev.sh",
