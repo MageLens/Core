@@ -120,3 +120,94 @@ test('ungrouped document snapshots keep distinct counters at the same location a
     assert.deepEqual(merge(2).fileCoverageFor(file).s, {0: 3, 1: 2});
     assert.throws(() => merge(Number.MAX_SAFE_INTEGER), /Invalid browser JavaScript counters/);
 });
+
+test('required assets must be an explicit list of included source paths', () => {
+    const input = fixture();
+    input.inputs = [{[library]: counters(library, 1)}];
+    assert.throws(() => mergeCoverage(input), /Required JavaScript asset did not execute/);
+    delete input.scope.requiredExecuted;
+    assert.throws(() => mergeCoverage(input), /requiredExecuted/);
+    for (const requiredExecuted of [null, '', {}, [null], [''], ['other.js'], ['app.js', 'app.js']]) {
+        input.scope.requiredExecuted = requiredExecuted;
+        assert.throws(() => mergeCoverage(input), /requiredExecuted/);
+    }
+    input.scope.requiredExecuted = [];
+    assert.equal(mergeCoverage(input).all.fileCoverageFor(app).s[0], 0);
+});
+
+test('coverage paths cannot be swapped, aliased or duplicated to credit another source', () => {
+    for (const change of [
+        ([a, b]) => { [a.coveragePath, b.coveragePath] = [b.coveragePath, a.coveragePath]; },
+        ([a, b]) => { b.path = a.path; },
+        ([a, b]) => { b.coveragePath = a.coveragePath; },
+        entries => entries.push({...entries[0]}),
+        ([a]) => { a.path = 'sub/../app.js'; },
+        ([a]) => { a.path = a.coveragePath; }
+    ]) {
+        const input = fixture();
+        input.inputs = [{[library]: counters(library, 1)}];
+        change(input.scope.included);
+        assert.throws(() => mergeCoverage(input), /JavaScript scope mapping/);
+    }
+});
+
+test('a nested source must resolve under the same root as the rest of the inventory', () => {
+    const root = path.resolve('other project');
+    const scope = createScope(['a/app.js', 'b/app.js'], {requiredExecuted: ['a/app.js']}, {sourceRoot: root});
+    const [a, b] = scope.included.map(entry => entry.coveragePath);
+    const input = {scope: {...scope, run: 'nested'}, runId: 'nested',
+        baseline: {[a]: counters(a), [b]: counters(b)}, inputs: [{[a]: counters(a, 1)}]};
+    assert.deepEqual(mergeCoverage(input).all.files(), [a, b]);
+    assert.throws(() => mergeCoverage({...input, sourceRoot}), /JavaScript scope mapping/);
+    const moved = path.resolve('elsewhere', 'b/app.js');
+    input.scope.included[1].coveragePath = moved;
+    delete input.baseline[b];
+    input.baseline[moved] = counters(moved);
+    assert.throws(() => mergeCoverage(input), /JavaScript scope mapping/);
+});
+
+test('unvisited files require the exact mapped counter IDs and branch widths', () => {
+    for (const key of ['s', 'f', 'b']) {
+        for (const change of [
+            counts => { delete counts[0]; },
+            counts => { counts[1] = counts[0]; },
+            counts => { counts[1] = counts[0]; delete counts[0]; }
+        ]) {
+            const input = fixture();
+            change(input.baseline[library][key]);
+            assert.throws(() => mergeCoverage(input), /Invalid JavaScript baseline/);
+        }
+    }
+    for (const counts of [0, [0], [0, 0, 0], Array(2)]) {
+        const input = fixture();
+        input.baseline[library].b[0] = counts;
+        assert.throws(() => mergeCounters(input), /Invalid JavaScript baseline/);
+    }
+});
+
+test('optional truthiness counters match only binary expression branches', () => {
+    const input = fixture();
+    const file = input.baseline[library];
+    file.branchMap[2] = {...file.branchMap[0], type: 'binary-expr'};
+    file.b[2] = [0, 0];
+    file.bT = {2: [0, 0]};
+    assert.deepEqual(mergeCounters(input).fileCoverageFor(library).data.bT, file.bT);
+    for (const counts of [{}, {0: [0, 0]}, {2: [0]}, {2: [0, 0], 3: [0, 0]}]) {
+        file.bT = counts;
+        assert.throws(() => mergeCounters(input), /Invalid JavaScript baseline/);
+    }
+});
+
+test('implicit else locations match across JSON without hiding a changed coordinate', () => {
+    const input = fixture();
+    const position = {line: undefined, column: undefined};
+    const branch = input.baseline[app].branchMap[0];
+    branch.locations = [loc, {start: position, end: position}];
+    const snapshot = JSON.parse(JSON.stringify(input.baseline[app]));
+    snapshot.s[0] = 1;
+    input.inputs = [{[app]: snapshot}];
+    assert.equal(mergeCoverage(input).all.fileCoverageFor(app).s[0], 1);
+    assert.ok(Object.hasOwn(branch.locations[1].start, 'line'));
+    snapshot.branchMap[0].locations[1].start.line = 2;
+    assert.throws(() => mergeCoverage(input), /instrumentation is stale/);
+});

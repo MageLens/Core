@@ -9,11 +9,28 @@ const {createCoverageMap} = require('istanbul-lib-coverage');
 
 const schemaVersion = 1;
 
+function checkRequired(files) {
+    if (!Array.isArray(files) || new Set(files).size !== files.length ||
+        files.some(file => typeof file !== 'string' || !file)) {
+        throw new Error('JavaScript requiredExecuted must be an array of unique source paths');
+    }
+}
+
+function assetPath(root, file) {
+    if (typeof file !== 'string' || path.isAbsolute(file) || file.includes('\\') ||
+        file.split('/').some(part => !part || part === '.' || part === '..')) {
+        throw new Error(`Invalid JavaScript scope mapping: ${file}`);
+    }
+    return path.resolve(root, file);
+}
+
 function createScope(files, config, {sourceRoot, exclusion = (file, configured) => configured}) {
     if (config.metric !== undefined && config.metric !== 'statements') throw new Error('JavaScript reporting uses statements so minified lines do not distort coverage');
     if (config.inline !== undefined) throw new Error('Remove javascript.inline: JavaScript coverage measures standalone files.');
     const available = new Set(files), exclusions = new Map();
-    const libraries = new Set(config.libraries || []), requiredExecuted = config.requiredExecuted || [];
+    const libraries = new Set(config.libraries || []);
+    const {requiredExecuted = []} = config;
+    checkRequired(requiredExecuted);
     for (const entry of config.exclude || []) {
         if (typeof entry.reason !== 'string' || !entry.reason.trim() || exclusions.has(entry.path)) throw new Error(`Invalid JS exclusion: ${entry.path}`);
         exclusions.set(entry.path, entry);
@@ -26,7 +43,7 @@ function createScope(files, config, {sourceRoot, exclusion = (file, configured) 
     for (const file of [...available].sort()) {
         const entry = exclusion(file, exclusions.get(file));
         if (entry) excluded.push(entry);
-        else included.push({path: file, coveragePath: path.resolve(sourceRoot, file), kind: 'standalone', group: libraries.has(file) ? 'libraries' : 'application'});
+        else included.push({path: file, coveragePath: assetPath(sourceRoot, file), kind: 'standalone', group: libraries.has(file) ? 'libraries' : 'application'});
     }
     const includedPaths = new Set(included.map(entry => entry.path));
     for (const entry of excluded) {
@@ -52,16 +69,49 @@ function* browserInputs(runner, {directory = '.nyc_output', snapshots} = {}) {
     for (const file of files) yield read(file);
 }
 
+function checkBaselineGroup(file, counts, map, branches = false) {
+    const invalid = () => { throw new Error(`Invalid JavaScript baseline counters: ${file}`); };
+    const zero = count => {
+        if (count === undefined) invalid();
+        if (count !== 0) throw new Error('JavaScript baseline contains non-zero counters');
+    };
+    for (const record of [counts, map]) {
+        if (!record || typeof record !== 'object' || Array.isArray(record)) invalid();
+    }
+    for (const [id, count] of Object.entries(counts)) {
+        if (branches) {
+            if (!Array.isArray(count)) invalid();
+            for (const hit of count) zero(hit);
+            const locations = map[id]?.locations;
+            if (!Array.isArray(locations) || count.length !== locations.length) invalid();
+        } else {
+            zero(count);
+        }
+        if (!Object.hasOwn(map, id)) invalid();
+    }
+    if (Object.keys(counts).length !== Object.keys(map).length) invalid();
+}
+
 function checkBaseline(baseline) {
-    const nonZero = count => count !== 0;
     for (const file of baseline.files()) {
-        const {path, s, f, b, bT} = baseline.fileCoverageFor(file).data;
+        const {path, s, f, b, bT, statementMap, fnMap, branchMap} = baseline.fileCoverageFor(file).data;
         if (path !== file) throw new Error(`JavaScript baseline path mismatch: ${file}`);
-        if (Object.values(s).some(nonZero) || Object.values(f).some(nonZero) ||
-            [b, bT ?? {}].some(branches => Object.values(branches).some(counts => counts.some(nonZero)))) {
-            throw new Error('JavaScript baseline contains non-zero counters');
+        checkBaselineGroup(file, s, statementMap);
+        checkBaselineGroup(file, f, fnMap);
+        checkBaselineGroup(file, b, branchMap, true);
+        if (bT !== undefined) {
+            // Istanbul only tracks truthiness for logical expressions.
+            const logical = Object.entries(branchMap).filter(([, branch]) => branch.type === 'binary-expr');
+            checkBaselineGroup(file, bT, Object.fromEntries(logical), true);
         }
     }
+}
+
+// Implicit else locations can have undefined line and column properties in
+// memory. Compare their JSON form when the original structures differ.
+function sameMap(left, right) {
+    if (isDeepStrictEqual(left, right)) return true;
+    return isDeepStrictEqual(JSON.parse(JSON.stringify(left)), JSON.parse(JSON.stringify(right)));
 }
 
 // Snapshot and baseline IDs have identical meanings once the maps match.
@@ -99,8 +149,8 @@ function mergeCounters({baseline, inputs, isExcluded = () => false, adjust}) {
             if (!inventory.has(file)) throw new Error(`Browser coverage outside the discovered scope: ${file}`);
             const target = all.fileCoverageFor(file).data;
             const source = snapshot.fileCoverageFor(file).data;
-            for (const key of ['path', 'statementMap', 'fnMap', 'branchMap']) {
-                if (!isDeepStrictEqual(source[key], target[key])) throw new Error(`Browser JavaScript instrumentation is stale: ${file}`);
+            if (source.path !== file || !['statementMap', 'fnMap', 'branchMap'].every(key => sameMap(source[key], target[key]))) {
+                throw new Error(`Browser JavaScript instrumentation is stale: ${file}`);
             }
             addCounters(file, target, source);
         }
@@ -109,15 +159,39 @@ function mergeCounters({baseline, inputs, isExcluded = () => false, adjust}) {
     return all;
 }
 
-function mergeCoverage({runId, scope, ...options}) {
+function scopeEntries(scope, sourceRoot) {
+    checkRequired(scope.requiredExecuted);
+    if (!Array.isArray(scope.included)) throw new Error('Invalid JavaScript scope inventory');
+    const entries = new Map(), paths = new Set();
+    for (const entry of scope.included) {
+        const {path: file, coveragePath, group} = entry;
+        if (typeof file !== 'string' || typeof coveragePath !== 'string') throw new Error('Invalid JavaScript scope mapping');
+        // A v1 scope can be read without passing the root again. Infer it once
+        // from the first pair and require every source to resolve under it.
+        if (sourceRoot === undefined) {
+            sourceRoot = file.split('/').reduce(directory => path.dirname(directory), coveragePath);
+        }
+        if (coveragePath !== assetPath(sourceRoot, file) || paths.has(file) || entries.has(coveragePath)) {
+            throw new Error(`Invalid JavaScript scope mapping: ${file}`);
+        }
+        if (!['application', 'libraries'].includes(group)) throw new Error(`Invalid JavaScript group: ${group}`);
+        entries.set(coveragePath, entry);
+        paths.add(file);
+    }
+    for (const file of scope.requiredExecuted) {
+        if (!paths.has(file)) throw new Error(`Unknown JavaScript requiredExecuted asset: ${file}`);
+    }
+    return entries;
+}
+
+function mergeCoverage({runId, scope, sourceRoot, ...options}) {
     if (scope.schemaVersion !== schemaVersion) throw new Error('Unsupported JavaScript scope version');
     if (!runId || scope.run !== runId) throw new Error('JavaScript scope belongs to another run');
+    const entries = scopeEntries(scope, sourceRoot);
     const all = mergeCounters(options);
-    const entries = new Map(scope.included.map(entry => [entry.coveragePath, entry]));
     const inventory = new Set(all.files());
-    for (const entry of scope.included) {
+    for (const entry of entries.values()) {
         if (!inventory.has(entry.coveragePath)) throw new Error(`Missing JavaScript baseline: ${entry.path}`);
-        if (!['application', 'libraries'].includes(entry.group)) throw new Error(`Invalid JavaScript group: ${entry.group}`);
     }
     const maps = {all, application: createCoverageMap({}), libraries: createCoverageMap({})};
     const required = new Set(scope.requiredExecuted);
