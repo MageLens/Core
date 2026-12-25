@@ -69,15 +69,32 @@ function* browserInputs(runner, {directory = '.nyc_output', snapshots} = {}) {
     for (const file of files) yield read(file);
 }
 
+function isRecord(value) {
+    if (value === null || typeof value !== 'object') return false;
+    // Accept plain objects from other JavaScript realms and dictionaries without a prototype.
+    const prototype = Object.getPrototypeOf(value);
+    return prototype === null || Object.getPrototypeOf(prototype) === null;
+}
+
+// Istanbul treats falsy inputs as empty maps and filenames as empty file coverage.
+// Check the raw data before either conversion can discard evidence.
+function checkRawCoverage(raw, label) {
+    if (!isRecord(raw)) throw new Error(`Invalid ${label}`);
+    for (const [file, data] of Object.entries(raw)) {
+        if (!isRecord(data) || typeof data.path !== 'string' || !data.path ||
+            ![data.statementMap, data.fnMap, data.branchMap, data.s, data.f, data.b].every(isRecord) ||
+            (data.bT !== undefined && !isRecord(data.bT))) {
+            throw new Error(`Invalid ${label} file record: ${file}`);
+        }
+    }
+}
+
 function checkBaselineGroup(file, counts, map, branches = false) {
     const invalid = () => { throw new Error(`Invalid JavaScript baseline counters: ${file}`); };
     const zero = count => {
         if (count === undefined) invalid();
         if (count !== 0) throw new Error('JavaScript baseline contains non-zero counters');
     };
-    for (const record of [counts, map]) {
-        if (!record || typeof record !== 'object' || Array.isArray(record)) invalid();
-    }
     for (const [id, count] of Object.entries(counts)) {
         if (branches) {
             if (!Array.isArray(count)) invalid();
@@ -138,11 +155,13 @@ function addCounters(file, target, source) {
 }
 
 function mergeCounters({baseline, inputs, isExcluded = () => false, adjust}) {
+    checkRawCoverage(baseline, 'JavaScript baseline');
     const all = createCoverageMap(structuredClone(baseline));
     checkBaseline(all);
     all.filter(file => !isExcluded(file));
     const inventory = new Set(all.files());
     for (const input of inputs) {
+        checkRawCoverage(input, 'browser JavaScript snapshot');
         const snapshot = createCoverageMap(input);
         for (const file of snapshot.files()) {
             if (isExcluded(file)) continue;

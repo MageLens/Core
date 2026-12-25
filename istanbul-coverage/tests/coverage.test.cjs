@@ -60,6 +60,52 @@ test('each runner reads only its own inputs and retains the unvisited library', 
     assert.throws(() => [...browserInputs('unknown')], /Unknown browser runner/);
 });
 
+test('a malformed browser file cannot disappear behind a valid snapshot', t => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'istanbul-inputs-'));
+    t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
+    fs.writeFileSync(path.join(directory, 'playwright-first.json'), JSON.stringify(fixture().inputs[0]));
+    for (const [runner, file] of [['cypress', 'out.json'], ['playwright', 'playwright-second.json']]) {
+        fs.writeFileSync(path.join(directory, file), 'null');
+        const input = fixture();
+        input.scope.requiredExecuted = [];
+        assert.throws(() => mergeCoverage({...input, inputs: browserInputs(runner, {directory})}),
+            /Invalid browser JavaScript snapshot/);
+    }
+});
+
+test('both mergers reject malformed raw maps, including snapshots after valid hits', () => {
+    for (const merge of [mergeCounters, mergeCoverage]) {
+        const input = fixture();
+        for (const value of [null, undefined, false, 0, 1, '', [], new Map()]) {
+            assert.throws(() => merge({...input, baseline: value, inputs: []}), /Invalid JavaScript baseline/);
+            assert.throws(() => merge({...input, inputs: [...input.inputs, value]}), /Invalid browser JavaScript snapshot/);
+        }
+    }
+});
+
+test('a filename cannot stand in for the counters of an unvisited file', () => {
+    for (const merge of [mergeCounters, mergeCoverage]) {
+        const input = fixture();
+        for (const record of [library, null, [], {}, {...counters(library), s: [0]}, {...counters(library), fnMap: []}]) {
+            const baseline = {...input.baseline, [library]: record};
+            assert.throws(() => merge({...input, baseline}), /Invalid JavaScript baseline/);
+            assert.throws(() => merge({...input, inputs: [...input.inputs, {[library]: record}]}),
+                /Invalid browser JavaScript snapshot/);
+        }
+    }
+});
+
+test('empty coverage objects are valid for empty scopes and documents without hits', () => {
+    const scope = {...createScope([], {}, {sourceRoot}), run: 'empty'};
+    const input = {scope, runId: 'empty', baseline: {}, inputs: [{}]};
+    assert.deepEqual(mergeCoverage(input).all.files(), []);
+    assert.deepEqual(mergeCounters(input).files(), []);
+    const {baseline} = fixture();
+    const map = mergeCounters({baseline, inputs: [{}, Object.create(null)]});
+    assert.deepEqual(map.files(), [app, library]);
+    assert.equal(map.getCoverageSummary().statements.covered, 0);
+});
+
 test('rejects a stale snapshot even when Istanbul would reconcile its locations with a valid one', () => {
     for (const change of [
         file => { file.statementMap[0].start.line++; },

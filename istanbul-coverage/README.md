@@ -27,6 +27,6 @@ const maps = mergeCoverage({
 
 ## Other collectors
 
-`mergeCounters({baseline, inputs, isExcluded, adjust})` returns the complete map without grouping. Supply raw Istanbul objects keyed by file path. Each input must represent independent hits. For cumulative uploads, first keep the maximum value of each counter per document.
+`mergeCounters({baseline, inputs, isExcluded, adjust})` returns the complete map without grouping. Supply raw Istanbul objects keyed by file path. Use `{}` for an empty map. Both merge functions reject `null`, arrays and filenames in place of file records. Each input must represent independent hits. For cumulative uploads, first keep the maximum value of each counter per document.
 
 Both merge functions check the zero-hit baseline, filter paths through the optional `isExcluded` predicate and validate each snapshot's maps and counts before adding by counter ID. Even unvisited files need one zero counter per mapped statement and function, and one per branch location. In-memory maps from `lastFileCoverage()` and their JSON snapshots can be used together. The optional `adjust(map)` callback can subtract skipped attempts before required execution is checked.
