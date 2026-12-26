@@ -34,6 +34,9 @@ jobs:
           node-version: '24'
       - run: npm ci --ignore-scripts
       - run: npm test
+      - name: Check concurrent Compose volume ownership
+        if: runner.os == 'Linux'
+        run: bash compose-project/tests/volume-race.sh
 
   php:
     name: PHP coverage
