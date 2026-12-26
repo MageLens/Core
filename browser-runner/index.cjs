@@ -10,9 +10,11 @@ const {verifyChrome} = require('./chrome.cjs');
 const {runRegressions, verifyRegressions} = require('./regressions/run.cjs');
 const {synchronize} = require('./sync-node-modules.cjs');
 
+const {peerDependencies} = require('../package.json');
 const runnerVersions = Object.freeze({
     cypress: source.version,
-    '@playwright/test': require('../package.json').peerDependencies['@playwright/test']
+    '@cypress/code-coverage': peerDependencies['@cypress/code-coverage'],
+    '@playwright/test': peerDependencies['@playwright/test']
 });
 
 function verifyPlaywright() {

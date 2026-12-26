@@ -30,9 +30,11 @@ Import `@magelens/core/browser-runner/v1` for `source`, `provenance(architecture
 
 ## Select and upgrade runners
 
-Declare the runners you use as `"cypress": "*"` or `"@playwright/test": "*"` in devDependencies alongside the tagged Core dependency. npm resolves the exact optional peer versions from Core. Omit unselected runners. Use normal peer resolution, commit the lockfile and install with `npm ci`. Exclude these packages from independent dependency updates.
+Declare `"cypress": "*"` and `"@cypress/code-coverage": "*"` for Cypress coverage or `"@playwright/test": "*"` for Playwright in devDependencies alongside the tagged Core dependency. npm resolves the exact optional peer versions from Core. Omit unselected runners. Use normal peer resolution, commit the lockfile and install with `npm ci`. Exclude these packages from independent dependency updates.
 
 After changing the Core tag, run `npm install --package-lock-only --ignore-scripts`. Compare the locked runner versions with `runnerVersions` from `@magelens/core/browser-runner/v1`. The image checks Cypress against the source build and calls `verifyPlaywright()` to check the installed Playwright dependency chain.
+
+Dependabot checks the [Cypress coverage smoke project](tests/coverage/package.json) weekly. When it proposes an adapter update, match the exact optional peer in the root manifest to the proposed version and refresh the root lockfile. CI resolves the smoke project from scratch against the package and checks that the coverage tasks register.
 
 ## Upgrade Cypress
 
