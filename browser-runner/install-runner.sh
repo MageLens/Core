@@ -21,6 +21,7 @@ case "$MAGELENS_RUNNER" in
         node -e 'require("@magelens/core/browser-runner/v1").verifyInstalled()'
         ;;
     playwright)
+        node -e 'require("@magelens/core/browser-runner/v1").verifyPlaywright()'
         bash "$runner/install-desktop.sh" curl unzip ca-certificates
         node_modules/.bin/playwright install-deps chromium
         rm -rf /var/lib/apt/lists/*

@@ -7,11 +7,12 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {serializeCheck, runSpec, verifyExecution} = require('./cypress-spec.cjs');
-const {verifyChrome, verifyInstalled, verifyCypress} = require('./index.cjs');
+const {verifyChrome, verifyPlaywright, verifyInstalled, verifyCypress} = require('./index.cjs');
 
 async function main() {
     const runnerRequire = require('node:module').createRequire(path.resolve('package.json'));
     if (process.env.MAGELENS_RUNNER === 'playwright') {
+        verifyPlaywright();
         const browser = await runnerRequire('@playwright/test').chromium.launch({channel: 'chrome', headless: false});
         try {
             verifyChrome(browser.version());
