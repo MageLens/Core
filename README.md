@@ -6,11 +6,12 @@ License: see LICENSE in the repository root.
 
 # MageLens Core
 
-MageLens Core is a library of platform-independent tools for [MageLens](https://github.com/MageLens/MageLens) projects. Each tool owns a top-level subdirectory containing its implementation, assets, tests and documentation.
+MageLens Core provides platform-independent tools for browser testing and coverage reporting. Each tool owns a top-level subdirectory containing its implementation, assets, tests and documentation.
 
 - [Browser runner](browser-runner/README.md) installs pinned Chrome, builds Cypress and verifies both browser runners.
-- [Environment adapter](environmentAdapter/README.md) gives MageLens host commands access to the application containers of a development environment.
+- [Environment adapter](environment-adapter/README.md) lets host commands run in development containers.
 - [Istanbul coverage](istanbul-coverage/README.md) validates and merges browser counters with the zero-hit file inventory.
+- [PHP coverage](php-coverage/README.md) pins PCOV and php-code-coverage, coordinates collection and maps verified lines to original sources and test attempts.
 - [Shared coverage](shared-coverage/README.md) renders coverage reports and adapts JavaScript, template, XML and HTML audit data.
 
 ## Versioning
@@ -27,8 +28,6 @@ Each consumer pins its own Core tag and commits the lockfile with the archive in
 }
 ```
 
-MageLens sets this pin in `compose/dependencies.yaml` and synchronizes its contributor and runtime package locks. A different project or MageLens release can select another tag.
+Each tool has a lowercase kebab-case directory and a matching `@magelens/core/<tool>/v1` package entry point. For example, `require.resolve('@magelens/core/php-coverage/v1')` locates the PHP entry file. Put breaking data or API changes behind a new schema version and matching subpath. Keep the existing subpath while supported consumers use it.
 
-Individual tools expose versioned subpaths through the root package. Put breaking data or API changes behind a new schema version and matching subpath. Keep the existing subpath while supported consumers use it.
-
-Run `npm ci` and `npm test` from the Core repository root.
+Run `npm ci` and `npm test` from the Core repository root. Run `npm run test:php` with Docker for the native PCOV and Clover checks.

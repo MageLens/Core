@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const {provenance, source, verifyInstalled, runRegressions} = require('@magelens/core/browser-runner');
+const {provenance, source, verifyInstalled, runRegressions} = require('@magelens/core/browser-runner/v1');
 
 function projectFixture(t) {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'magelens-cypress-build-'));
@@ -247,7 +247,7 @@ test('isolated runner regressions override and restore the shop URL on success a
 });
 
 test('the Core peer pin selects the CLI and the exact binary without installing it for other tools', () => {
-    const {verifyCypress} = require('@magelens/core/browser-runner');
+    const {verifyCypress} = require('@magelens/core/browser-runner/v1');
     const manifest = require('../../package.json');
     assert.equal(manifest.peerDependenciesMeta.cypress.optional, true);
     assert.match(source.version, /^\d+\.\d+\.\d+$/);
@@ -256,14 +256,14 @@ test('the Core peer pin selects the CLI and the exact binary without installing 
 });
 
 test('both browser runners require an exact Chrome for Testing version', () => {
-    const {verifyChrome} = require('@magelens/core/browser-runner');
+    const {verifyChrome} = require('@magelens/core/browser-runner/v1');
     verifyChrome('123.4.5.6', '123.4.5.6');
     assert.throws(() => verifyChrome('123.4.5.7', '123.4.5.6'), /Unexpected Chrome/);
     assert.throws(() => verifyChrome('latest', 'latest'), /invalid Chrome/);
 });
 
 test('regression evidence requires all eleven passes, pinned Chrome and matching cross-platform provenance', () => {
-    const {verifyRegressions} = require('@magelens/core/browser-runner');
+    const {verifyRegressions} = require('@magelens/core/browser-runner/v1');
     const options = {chromeVersion: '123.4.5.6', architecture: 'arm64'};
     const report = {schema: 1, browserName: 'chrome-for-testing', browserVersion: options.chromeVersion,
         cypressVersion: source.version, totalTests: 11, totalPassed: 11, totalFailed: 0, totalPending: 0, totalSkipped: 0,

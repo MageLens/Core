@@ -8,7 +8,7 @@ License: see LICENSE in the repository root.
 
 Use the same Core tag and SHA-512 lock entry for the Docker recipe, the runtime package and CI. The optional `cypress` peer in [Core's manifest](../package.json) pins the CLI and the source build together. A report-only or Playwright-only install can omit Cypress.
 
-The Core tag selects the runner version. When upgrading from `v0.4.0-browser-runner.1`, change Dockerfile, build context and script paths from `browser-runner/v1/` to `browser-runner/`. The Node import `@magelens/core/browser-runner/v1` remains an alias for `@magelens/core/browser-runner`.
+The Core tag selects the runner version. When upgrading from `v0.4.0-browser-runner.1`, change Dockerfile, build context and script paths from `browser-runner/v1/` to `browser-runner/`. Use `@magelens/core/browser-runner/v1` for Node imports. The older `@magelens/core/browser-runner` import remains available as an alias.
 
 ## Build a runner
 
@@ -26,7 +26,7 @@ Run `bash node_modules/@magelens/core/browser-runner/check-container.sh IMAGE` t
 
 Run `verifyInstalled()` from the directory that loads Cypress. Core uses the project's Cypress CLI to resolve the cache, honors an explicit binary override and checks the metadata beside the resolved executable. A redirected binary without matching metadata fails before tests start.
 
-Import `@magelens/core/browser-runner` for `source`, `provenance(architecture)`, `verifyInstalled()`, `verifyCypress(version)`, `verifyChrome(actual, expected)` and `verifyRegressions(report, {chromeVersion, architecture})`. Schema 1 requires eleven passes, pinned Chrome, the Cypress version and matching upstream commit, patch digest, build Node and architecture. The original Cypress build record remains compatible with existing images.
+Import `@magelens/core/browser-runner/v1` for `source`, `provenance(architecture)`, `verifyInstalled()`, `verifyCypress(version)`, `verifyChrome(actual, expected)` and `verifyRegressions(report, {chromeVersion, architecture})`. Schema 1 requires eleven passes, pinned Chrome, the Cypress version and matching upstream commit, patch digest, build Node and architecture. The original Cypress build record remains compatible with existing images.
 
 ## Upgrade Cypress
 
