@@ -13,12 +13,12 @@ cp -R "$runner"/{*.cjs,*.sh,cypress-source,regressions} /opt/core/browser-runner
 ln -s /opt/core/browser-runner /opt/magelens
 case "$MAGELENS_RUNNER" in
     cypress)
-        node -e 'require("@magelens/core/browser-runner").verifyCypress(require("cypress/package.json").version)'
+        node -e 'require("@magelens/core/browser-runner/v1").verifyCypress(require("cypress/package.json").version)'
         bash "$runner/install-desktop.sh" curl unzip ca-certificates libgtk-3-0 libgbm1 libasound2 \
             libnss3 libatk-bridge2.0-0 libxss1 libxtst6 libnotify4 fonts-liberation xauth
         bash "$runner/install-cypress-dictionary.sh"
         chmod -R a+rwX /opt/cypress
-        node -e 'require("@magelens/core/browser-runner").verifyInstalled()'
+        node -e 'require("@magelens/core/browser-runner/v1").verifyInstalled()'
         ;;
     playwright)
         bash "$runner/install-desktop.sh" curl unzip ca-certificates

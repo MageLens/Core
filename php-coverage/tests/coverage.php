@@ -1,0 +1,187 @@
+<?php
+/*
+ * Copyright (c)  MageLens
+ * SPDX-License-Identifier: Elastic-2.0
+ * License: see LICENSE in the repository root.
+ */
+
+declare(strict_types=1);
+
+use MageLens\Core\PhpCoverage\V1 as Php;
+use SebastianBergmann\CodeCoverage\Report\Clover;
+
+require '/opt/report/vendor/autoload.php';
+require '/opt/pcov-tools/pcov_manifest_tools.php';
+require __DIR__ . '/../v1/index.php';
+
+function check(bool $ok, string $message): void
+{
+    if (!$ok) throw new RuntimeException($message);
+}
+
+function rejects(callable $action, string $message): void
+{
+    try {
+        $action();
+    } catch (RuntimeException $error) {
+        check(str_contains($error->getMessage(), $message), $error->getMessage());
+        return;
+    }
+    throw new RuntimeException("Expected rejection: $message");
+}
+
+// Each test run has a disposable container.
+$root = '/tmp/coverage';
+mkdir($root);
+$collection = new Php\Collection($root, $root);
+$run = str_repeat('a', 32);
+$attempt = str_repeat('b', 32);
+check($collection->acquire($run) === null, 'Warm-up accepted before start');
+file_put_contents("$root/run.json", json_encode(['id' => $run]));
+rejects($collection->start(...), 'Prepare the run');
+file_put_contents("$root/collector.json", '{}');
+file_put_contents("$root/run.json", '{"id":"invalid"}');
+rejects($collection->start(...), 'Prepare the run');
+file_put_contents("$root/run.json", json_encode(['id' => $run]));
+$collection->start();
+foreach ([null, [], '', "$run\n", $attempt] as $token) {
+    check($collection->acquire($token) === null, 'Accepted missing, malformed or stale token');
+}
+$lock = $collection->acquire($run);
+check(is_resource($lock), 'Active request refused');
+$other = $collection->acquire($run);
+check(is_resource($other), 'Concurrent requests must share a lock');
+fclose($other);
+$probe = fopen("$root/collection.lock", 'c+');
+check(!flock($probe, LOCK_EX | LOCK_NB), 'Reporting could race an export');
+fclose($probe);
+fclose($lock);
+$child = proc_open([PHP_BINARY, '-r', <<<'CODE'
+require $argv[1];
+$lock = (new MageLens\Core\PhpCoverage\V1\Collection($argv[2], $argv[2]))->acquire($argv[3]);
+echo "ready\n";
+usleep(150000);
+touch($argv[2] . '/exported');
+fclose($lock);
+CODE, __DIR__ . '/../v1/index.php', $root, $run], [1 => ['pipe', 'w']], $pipes);
+check(fgets($pipes[1]) === "ready\n", 'Request process failed');
+$collection->stop();
+check(is_file("$root/exported"), 'Stop must drain requests');
+fclose($pipes[1]);
+check(proc_close($child) === 0, 'Request export failed');
+$collection->stop();
+check($collection->acquire($run) === null, 'Accepted request after stop');
+
+$runtime = "$root/runtime";
+$original = "$root/original";
+$raw = "$root/raw";
+mkdir($runtime);
+mkdir($original);
+mkdir($raw);
+$files = [
+    'mixed.phtml' => <<<'SOURCE'
+<?php
+if ($flag) {
+    $label = 'yes';
+} else {
+    $label = 'no';
+}
+?>
+<div>Markup</div>
+<?= $label ?>
+SOURCE,
+    'unused.php' => "<?php\n\$unused = 1;\n",
+];
+foreach ($files as $file => $text) {
+    file_put_contents("$original/$file", $text);
+    file_put_contents("$runtime/$file", str_replace('Markup', 'Instrumented', $text));
+    $hashes["src/$file"] = hash('sha256', $text);
+}
+$mixed = "$runtime/mixed.phtml";
+$scope = pcov_manifest_source_inventory([$mixed, "$runtime/unused.php"]);
+$deployment = str_repeat('e', 64);
+$state = ['identity' => ['id' => $deployment], 'scope' => $scope, 'manifest' => null];
+$read = static fn() => Php\mergeRecords($raw, $run, $state, $deployment);
+rejects($read, 'Missing or failed');
+$collect = static function (string $name, bool $flag, ?string $owner, array $state) use ($mixed, $raw, $run): void {
+    pcov\clear();
+    pcov\start();
+    ob_start();
+    include $mixed;
+    ob_end_clean();
+    pcov\stop();
+    Php\exportRecord("$raw/$name", $run, $state, ['attempt' => $owner]);
+};
+$collect('first', true, $attempt, $state);
+$collect('second', false, null, $state);
+$ownersByName = [];
+$result = Php\mergeRecords($raw, $run, $state, $deployment,
+    static function (string $name, array $metadata, array $paths) use (&$ownersByName): void {
+        check(isset($paths[$name]), 'Missing path for adapter');
+        $ownersByName[$name] = $metadata['attempt'];
+    });
+check($ownersByName === ['first' => $attempt, 'second' => null], 'Missing adapter metadata');
+check(!isset($result['merged']["$runtime/unused.php"]), 'Unvisited file should require discovery');
+check($result['merged'][$mixed][3] === 1 && $result['merged'][$mixed][5] === 1, 'Lost a branch during merge');
+$report = Php\reportData($scope, $result['merged'], $hashes, 'fixture', $original, $runtime);
+$lines = $report->getData()->lineCoverage();
+check($lines["$original/unused.php"][2] === [], 'Lost unvisited PHP');
+check(!isset($lines["$original/mixed.phtml"][8]) && !empty($lines["$original/mixed.phtml"][9]), 'Mixed markup incorrect');
+check(Php\phpTokenLines("<?php\r\n/* comment */\r\necho 'yes';\r\n?>\r\nhtml") === [3 => true], 'CRLF handling');
+$xml = new SimpleXMLElement((new Clover)->process($report->getReport()));
+check((int) $xml->project->metrics['statements'] === array_sum(array_map('count', $lines)), 'Clover denominator changed');
+check(count($xml->xpath("//file[@name='$original/unused.php']/line[@num='2' and @count='0']")) === 1, 'Missing uncovered Clover line');
+$tests = Php\reportDataByTest($scope, $result['byAttempt'], $hashes, $original, $runtime)->getData();
+$owners = static fn(int $line) => array_values(array_intersect_key($tests->testIds(), $tests->lineCoverage()["$original/mixed.phtml"][$line]));
+check($owners(3) === [$attempt] && $owners(5) === ['unattributed'], 'Mixed test owners');
+check($owners(9) === [$attempt, 'unattributed'], 'Lost a shared line');
+
+$metadata = json_decode(file_get_contents("$raw/first.json"), true);
+foreach (['run' => $attempt, 'pcov' => '0.0', 'attempt' => 'bad', 'phpCoverageVersion' => 2] as $key => $value) {
+    file_put_contents("$raw/first.json", json_encode([$key => $value] + $metadata));
+    rejects($read, match ($key) {
+        'attempt' => 'test attempt', 'phpCoverageVersion' => 'metadata version', default => 'Stale request',
+    });
+}
+unset($metadata['phpCoverageVersion']);
+file_put_contents("$raw/first.json", json_encode($metadata));
+check($read()['merged'] === $result['merged'], 'Legacy request changed');
+touch("$raw/second.error");
+rejects($read, 'Missing or failed');
+unlink("$raw/second.error");
+touch("$raw/first.extra.json");
+touch("$raw/missing.42.json");
+rejects($read, 'Missing native');
+unlink("$raw/missing.42.json");
+$wrong = str_repeat('f', 64);
+rejects(fn() => Php\mergeRecords($raw, $run, $state, $wrong), 'Deployment changed');
+rejects(fn() => Php\mergeRecords($raw, $run, ['identity' => ['id' => $wrong]] + $state, $wrong), 'identity mismatch');
+foreach ([[], [$mixed => $wrong]] as $invalidScope) {
+    rejects(fn() => Php\mergeRecords($raw, $run, ['scope' => $invalidScope] + $state, $deployment), 'Changed or out-of-scope');
+}
+rejects(fn() => Php\reportData($scope, ['/outside' => []], $hashes, 'fixture', $original, $runtime), 'outside');
+rejects(fn() => Php\reportData(['/outside' => true], [], $hashes, 'fixture', $original, $runtime), 'outside');
+file_put_contents("$original/unused.php", "<?php echo 2;");
+rejects(fn() => Php\reportData($scope, [], $hashes, 'fixture', $original, $runtime), 'missing or changed');
+file_put_contents("$original/unused.php", $files['unused.php']);
+rename("$original/unused.php", "$original/link.php");
+symlink("$original/link.php", "$original/unused.php");
+rejects(fn() => Php\reportData($scope, [], $hashes, 'fixture', $original, $runtime), 'missing or changed');
+
+// Bootstrap only the discovered file, then exercise a real hit-only export.
+$manifest = "$root/manifest.pcov";
+pcov_manifest_bootstrap($manifest, $deployment, array_values($result['paths']));
+foreach (glob("$raw/*") as $path) unlink($path);
+$reuse = ['scope' => [$mixed => $scope[$mixed]], 'manifest' => $manifest, 'records' => 'compressed'] + $state;
+$collect('first', true, $attempt, $reuse);
+rejects($read, 'storage');
+$hits = Php\mergeRecords($raw, $run, $reuse, $deployment);
+rejects(fn() => Php\mergeRecords($raw, $run, ['manifest' => null] + $reuse, $deployment), 'Expected full discovery');
+rejects(fn() => Php\mergeRecords($raw, $run, ['scope' => $scope] + $reuse, $deployment), 'manifest does not match');
+check($hits['merged'][$mixed][5] === -1 && $hits['byAttempt'][$attempt][$mixed][3] === 1, 'Manifest lost zero or hit lines');
+check(!isset($hits['byAttempt'][$attempt][$mixed][5]), 'Attributed an unexecuted line');
+unlink("$raw/first.json");
+rejects(fn() => Php\mergeRecords($raw, $run, $reuse, $deployment), 'Missing PHP request metadata');
+file_put_contents("$raw/first.pcov.gz", 'plain');
+rejects(fn() => Php\mergeRecords($raw, $run, $reuse, $deployment), 'Invalid gzip header');
+echo "PASS: request locks, native records, source verification, PHP lines, Clover and attribution\n";

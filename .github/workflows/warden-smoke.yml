@@ -37,7 +37,7 @@ jobs:
           printf 'WARDEN_DNSMASQ_ENABLE=0\nWARDEN_PHPMYADMIN_ENABLE=0\n' > "$WARDEN_HOME_DIR/.env"
           .warden-cli/bin/warden svc up -d
       - name: Exercise the adapter with the released MageLens browser runner
-        run: bash environmentAdapter/tests/live-warden/smoke.sh
+        run: bash environment-adapter/tests/live-warden/smoke.sh
       - name: Stop Warden global services
         if: always() && env.WARDEN_HOME_DIR != ''
         run: warden svc down --volumes

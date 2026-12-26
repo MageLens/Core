@@ -1,6 +1,6 @@
 {
   "name": "@magelens/core",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "Shared tools for MageLens projects",
   "license": "Elastic-2.0",
   "files": [
@@ -10,31 +10,39 @@
     "browser-runner/cypress-source",
     "browser-runner/regressions",
     "browser-runner/README.md",
-    "environmentAdapter/v1",
-    "environmentAdapter/README.md",
+    "environment-adapter/v1",
+    "environment-adapter/README.md",
     "istanbul-coverage/v1",
     "istanbul-coverage/README.md",
+    "php-coverage/v1",
+    "php-coverage/README.md",
     "shared-coverage/assets",
     "shared-coverage/lib",
     "shared-coverage/templates",
     "shared-coverage/README.md"
   ],
   "scripts": {
-    "test": "node --test"
+    "test": "node --test",
+    "test:php": "bash php-coverage/tests/run.sh"
   },
   "dependencies": {
     "mustache": "4.2.0"
   },
   "exports": {
-    "./browser-runner": "./browser-runner/index.cjs",
-    "./browser-runner/*.sh": "./browser-runner/*.sh",
     "./browser-runner/v1": "./browser-runner/index.cjs",
     "./browser-runner/v1/*.sh": "./browser-runner/*.sh",
-    "./environmentAdapter/v1/markshust.sh": "./environmentAdapter/v1/markshust.sh",
-    "./environmentAdapter/v1/warden.sh": "./environmentAdapter/v1/warden.sh",
-    "./environmentAdapter/v1/ddev.sh": "./environmentAdapter/v1/ddev.sh",
+    "./environment-adapter/v1": "./environment-adapter/v1/index.cjs",
+    "./environment-adapter/v1/markshust.sh": "./environment-adapter/v1/markshust.sh",
+    "./environment-adapter/v1/warden.sh": "./environment-adapter/v1/warden.sh",
+    "./environment-adapter/v1/ddev.sh": "./environment-adapter/v1/ddev.sh",
+    "./istanbul-coverage/v1": "./istanbul-coverage/v1/index.cjs",
+    "./php-coverage/v1": "./php-coverage/v1/index.php",
     "./shared-coverage/v1": "./shared-coverage/lib/index.cjs",
-    "./istanbul-coverage/v1": "./istanbul-coverage/v1/index.cjs"
+    "./browser-runner": "./browser-runner/index.cjs",
+    "./browser-runner/*.sh": "./browser-runner/*.sh",
+    "./environmentAdapter/v1/markshust.sh": "./environment-adapter/v1/markshust.sh",
+    "./environmentAdapter/v1/warden.sh": "./environment-adapter/v1/warden.sh",
+    "./environmentAdapter/v1/ddev.sh": "./environment-adapter/v1/ddev.sh"
   },
   "peerDependencies": {
     "cypress": "16.6.0",

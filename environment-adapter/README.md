@@ -12,6 +12,8 @@ Adapters run on the host before any container is reachable, so they need neither
 
 ## Contract v1
 
+For build-time bundling, `require('@magelens/core/environment-adapter/v1')` returns the absolute script paths keyed by `ddev`, `markshust` and `warden`. Resolve individual scripts through `@magelens/core/environment-adapter/v1/<name>.sh`. The previous `environmentAdapter` package paths remain available for existing consumers.
+
 Source the adapter from a Bash script. Each function returns the status of the command it ran.
 
 | Function | Purpose |
