@@ -8,11 +8,11 @@ License: see LICENSE in the repository root.
 
 An environment adapter is a Bash file that lets host commands run in application containers. To support another development environment, implement the functions below.
 
-Adapters run on the host before any container is reachable, so they need neither Node nor `node_modules`. A consumer bundles a byte-identical copy of one adapter from the stable Core tag it pins; the package ships the adapters so the consumer can compare its copy with them.
+Host commands can load adapters before Node or any container is available. Read the selected adapter from the [verified Core archive](../README.md#using-shared-tools). The examples use the verified package root as `$core`.
 
 ## Contract v1
 
-For build-time bundling, `require('@magelens/core/environment-adapter/v1')` returns the absolute script paths keyed by `ddev`, `markshust` and `warden`. Resolve individual scripts through `@magelens/core/environment-adapter/v1/<name>.sh`. The previous `environmentAdapter` package paths remain available for existing consumers.
+With Node installed, `require('@magelens/core/environment-adapter/v1')` returns the absolute script paths keyed by `ddev`, `markshust` and `warden`. Resolve individual scripts through `@magelens/core/environment-adapter/v1/<name>.sh`. The previous `environmentAdapter` package paths remain available for existing consumers.
 
 Source the adapter from a Bash script. Each function returns the status of the command it ran.
 
@@ -45,7 +45,7 @@ The consuming project supplies a browser service named `runner`, PHP instrumenta
 
 ```bash
 MAGELENS_WARDEN_PROJECT=/absolute/path/to/shop
-source /path/to/bundled/warden.sh
+source "$core/environment-adapter/v1/warden.sh" || exit 1
 start_environment && php_exec php -v
 ```
 
@@ -61,7 +61,7 @@ DDEV runs PHP-FPM and nginx in one `web` container, so `php_exec` and `web_exec`
 
 ```bash
 MAGELENS_DDEV_PROJECT=/absolute/path/to/shop
-source /path/to/bundled/ddev.sh
+source "$core/environment-adapter/v1/ddev.sh" || exit 1
 start_environment && php_exec php -v
 ```
 

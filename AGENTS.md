@@ -12,6 +12,10 @@ Follow the [engineering-discipline skill](.agents/skills/engineering-discipline/
 
 Core must work without knowing which projects use it. Never name consumers or branch on their identity in Core code, tests, examples or documentation. Describe and test each tool through its inputs, outputs and behavior. Keep project-specific paths, workflows and integration logic in the consuming repository. Use configuration or adapter contracts when behavior needs to vary.
 
+## Move shared code completely
+
+A migration is complete when Core owns the only implementation. Remove the old code, tracked copies, generators that reproduce it and local fallbacks from every migrating repository. Keep only the dependency pin, verified loading, configuration and calls to the public API. Compatibility aliases must delegate to the same implementation.
+
 ## Module naming
 
 Use lowercase kebab-case for top-level tool directories and their public package subpaths, for example `environment-adapter/` and `@magelens/core/environment-adapter/v1`. Keep legacy subpaths as compatibility aliases while supported consumers use them.

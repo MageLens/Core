@@ -1,6 +1,6 @@
 {
   "name": "@magelens/core",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "Shared tools for browser testing and coverage reporting",
   "license": "Elastic-2.0",
   "files": [
@@ -26,7 +26,7 @@
     "shared-coverage/README.md"
   ],
   "scripts": {
-    "test": "node --test",
+    "test": "node --test && node --test .agents/skills/engineering-discipline/check-copies.test.cjs",
     "test:php": "bash php-coverage/tests/run.sh"
   },
   "dependencies": {
