@@ -5,7 +5,7 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const {cypressResults, playwrightResults, suitePassed, matchesSpecs} = require('@magelens/core/browser-suite/v1');
+const {cypressResults, playwrightResults, suitePassed, matchesSpecs, testOutcome} = require('@magelens/core/browser-suite/v1');
 
 const browser = {name: 'chrome', version: '123.4.5.6'};
 const expected = ['tests/one.js', 'tests/two.js'];
@@ -64,6 +64,18 @@ for (const normalize of [cypress, playwright]) {
         }
     });
 
+    test(normalize.name + ' validates failed reports independently of success', () => {
+        const report = normalize('failed');
+        const outcome = changes => testOutcome({...report, ...changes}, {expectedSpecs: expected});
+        assert.deepEqual(outcome(), {status: 'failed', passed: 1, failed: 1,
+            failedTests: [report.tests.find(test => test.status === 'failed').title]});
+        assert.throws(() => outcome({tests: normalize().tests}), /Individual test outcomes/);
+        assert.throws(() => outcome({tests: undefined}), /Invalid test result details/);
+        assert.throws(() => outcome({specs: report.specs.slice(1)}), /suite did not run/);
+        assert.throws(() => outcome({schema: 2}), /Unsupported browser results/);
+        assert.throws(() => testOutcome(report, {expectedSpecs: []}), /suite did not run/);
+    });
+
     test(normalize.name + ' rejects missing or contradictory test details even with permissive options', () => {
         const report = normalize();
         const [first, second] = report.tests;
@@ -78,14 +90,26 @@ for (const normalize of [cypress, playwright]) {
     });
 }
 
+test('summaries support aggregate badges and require complete evidence on request', () => {
+    const counts = {totalTests: 3, totalPassed: 0, totalFailed: 2, totalPending: 0, totalSkipped: 1};
+    assert.equal(testOutcome(counts).failed, 2);
+    assert.throws(() => testOutcome(counts, {requireDetails: true}), /Invalid test result details/);
+    const tests = ['timedOut', 'skipped', 'interrupted'].map(status => ({status, title: status}));
+    assert.deepEqual(testOutcome({...counts, tests}).failedTests, ['timedOut', 'interrupted']);
+    assert.throws(() => testOutcome({...counts, totalPassed: 1}), /Invalid test result counts/);
+    assert.throws(() => testOutcome({...counts, tests: [null, ...tests.slice(1)]}), /Invalid test result status/);
+});
+
 test('spec counts must fit the number of reported tests', () => {
     const report = cypress();
     report.specs[0].tests = 2;
     assert.equal(suitePassed(report, expected), false);
+    assert.throws(() => testOutcome(report, {expectedSpecs: expected}), /spec counts/);
     const extra = path.resolve('tests/extra.js');
     const other = playwright();
     other.specs.push(extra);
     assert.equal(suitePassed(other, [...expected, extra]), false);
+    assert.throws(() => testOutcome(other, {expectedSpecs: [...expected, extra]}), /spec counts/);
 });
 
 test('Cypress retains the leaf title and rejects empty specs and startup failures', () => {
