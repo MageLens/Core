@@ -2,9 +2,27 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const assert = require('node:assert/strict');
+const {createRequire} = require('node:module');
+const path = require('node:path');
 const {source, provenance, verifyInstalled, verifyCypress} = require('./cypress-source/provenance.cjs');
 const {verifyChrome} = require('./chrome.cjs');
 const {runRegressions, verifyRegressions} = require('./regressions/run.cjs');
 const {synchronize} = require('./sync-node-modules.cjs');
 
-module.exports = {verifyCypress, source, provenance, verifyInstalled, verifyChrome, runRegressions, verifyRegressions, synchronize};
+const runnerVersions = Object.freeze({
+    cypress: source.version,
+    '@playwright/test': require('../package.json').peerDependencies['@playwright/test']
+});
+
+function verifyPlaywright() {
+    // Follow the same dependency chain as the test CLI, including nested installs.
+    let load = createRequire(path.resolve('package.json'));
+    for (const name of ['@playwright/test', 'playwright', 'playwright-core']) {
+        const manifest = load.resolve(name + '/package.json');
+        assert.equal(load(manifest).version, runnerVersions['@playwright/test'], name + ' must match the pinned Core version');
+        load = createRequire(manifest);
+    }
+}
+
+module.exports = {runnerVersions, verifyPlaywright, verifyCypress, source, provenance, verifyInstalled, verifyChrome, runRegressions, verifyRegressions, synchronize};

@@ -6,7 +6,7 @@ License: see LICENSE in the repository root.
 
 # Browser runner
 
-Use the same Core tag and SHA-512 lock entry for the Docker recipe, the runtime package and CI. The optional `cypress` peer in [Core's manifest](../package.json) pins the CLI and the source build together. A report-only or Playwright-only install can omit Cypress.
+Use the same Core tag and SHA-512 lock entry for the Docker recipe, the runtime package and CI. The optional peers in [Core's manifest](../package.json) pin the Cypress CLI and source build together and select the Playwright test CLI, library and driver. Report-only installs can omit both runners.
 
 The Core tag selects the runner version. When upgrading from `v0.4.0-browser-runner.1`, change Dockerfile, build context and script paths from `browser-runner/v1/` to `browser-runner/`. Use `@magelens/core/browser-runner/v1` for Node imports. The older `@magelens/core/browser-runner` import remains available as an alias.
 
@@ -28,15 +28,12 @@ Run `verifyInstalled()` from the directory that loads Cypress. Core uses the pro
 
 Import `@magelens/core/browser-runner/v1` for `source`, `provenance(architecture)`, `verifyInstalled()`, `verifyCypress(version)`, `verifyChrome(actual, expected)` and `verifyRegressions(report, {chromeVersion, architecture})`. Schema 1 requires eleven passes, pinned Chrome, the Cypress version and matching upstream commit, patch digest, build Node and architecture. The original Cypress build record remains compatible with existing images.
 
+## Select and upgrade runners
+
+Declare the runners you use as `"cypress": "*"` or `"@playwright/test": "*"` in devDependencies alongside the tagged Core dependency. npm resolves the exact optional peer versions from Core. Omit unselected runners. Use normal peer resolution, commit the lockfile and install with `npm ci`. Exclude these packages from independent dependency updates.
+
+After changing the Core tag, run `npm install --package-lock-only --ignore-scripts`. Compare the locked runner versions with `runnerVersions` from `@magelens/core/browser-runner/v1`. The image checks Cypress against the source build and calls `verifyPlaywright()` to check the installed Playwright dependency chain.
+
 ## Upgrade Cypress
 
 Change the exact peer in Core and update its lockfile. Review the upstream commit, build Node, Electron dictionary and source patch together. Run the upstream checks and the eleven regressions on the new binary. Remove the patch and source build when an upstream release passes them.
-
-After selecting a new Core tag, regenerate the consumer's exact CLI dependency and lock from the Core peer. Run this from the consumer directory with the matching Core checkout.
-
-```bash
-version=$(node -p "require('/path/to/Core/package.json').peerDependencies.cypress")
-npm install --package-lock-only --ignore-scripts --save-dev --save-exact "cypress@$version" "@magelens/core@$CORE_TAG_URL"
-```
-
-For a project with Core in production dependencies, retain its dependency group when updating the tag. The runner build rejects a CLI that differs from the peer.
