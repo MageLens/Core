@@ -1,7 +1,7 @@
 {
   "name": "@magelens/core",
   "version": "0.6.0",
-  "description": "Shared tools for MageLens projects",
+  "description": "Shared tools for browser testing and coverage reporting",
   "license": "Elastic-2.0",
   "files": [
     "browser-runner/*.cjs",

@@ -8,6 +8,14 @@ License: see LICENSE in the repository root.
 
 Follow the [engineering-discipline skill](.agents/skills/engineering-discipline/SKILL.md) for changes to shared tools and their public contracts.
 
+## Keep Core independent of its consumers
+
+Core must work without knowing which projects use it. Never name consumers or branch on their identity in Core code, tests, examples or documentation. Describe and test each tool through its inputs, outputs and behavior. Keep project-specific paths, workflows and integration logic in the consuming repository. Use configuration or adapter contracts when behavior needs to vary.
+
+## Module naming
+
 Use lowercase kebab-case for top-level tool directories and their public package subpaths, for example `environment-adapter/` and `@magelens/core/environment-adapter/v1`. Keep legacy subpaths as compatibility aliases while supported consumers use them.
 
-Core owns the exact MageLens PCOV and `phpunit/php-code-coverage` versions for MageLens, PHPLens and MarkoLens. Update `php-coverage/v1/composer.json`, the PCOV archive checksum and the Composer lock together. Consumers select the Core tag and install its locked tools. Keep these pins out of consumer manifests and image recipes.
+## PHP dependency versions
+
+Core alone pins the exact versions of `ext-pcov` and `phpunit/php-code-coverage`. Update `php-coverage/v1/composer.json`, the PCOV archive checksum and the Composer lock together. Consumers select the Core tag and install its locked tools. Keep these pins out of consumer manifests and image recipes.

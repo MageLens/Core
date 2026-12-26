@@ -10,7 +10,7 @@ Resolve `@magelens/core/php-coverage/v1` with Node's `require.resolve` and make 
 
 ## Shared PHP dependencies
 
-MageLens, PHPLens and MarkoLens select a Core tag. Core's [Composer manifest](v1/composer.json) pins both `ext-pcov` and `phpunit/php-code-coverage` and supplies the SHA-256 digest of the [MageLens PCOV](https://github.com/MageLens/PCOV) source archive. Install the [locked dependency tree](v1/composer.lock) in a dedicated report directory. Keep application and template packages separate.
+Core's [Composer manifest](v1/composer.json) pins both `ext-pcov` and `phpunit/php-code-coverage` and supplies the SHA-256 digest of the [MageLens PCOV](https://github.com/MageLens/PCOV) source archive. Install the [locked dependency tree](v1/composer.lock) in a dedicated report directory. Keep application and template packages separate.
 
 In an image with PHP development headers, curl, a compiler, make and Composer, use the following build steps. Here `core` is the installed Core package directory.
 
@@ -24,7 +24,7 @@ composer install --working-dir=/opt/report --no-dev --no-plugins --no-scripts --
 php "$tools/verify.php" /opt/report/vendor/autoload.php
 ```
 
-The build script verifies the archive before extraction. It outputs the extension, license and matching manifest tools under `/opt/pcov`. Set `PHP_BIN`, `PHPIZE` and `PHP_CONFIG` when the target PHP uses versioned commands. Load `/opt/pcov/tools/pcov_manifest_tools.php` in reporters that use native records. MarkoLens can keep its request-local collection and pass original files as both roots to `reportData`. The lock includes the mbstring polyfill for PHP images without the extension.
+The build script verifies the archive before extraction. It outputs the extension, license and matching manifest tools under `/opt/pcov`. Set `PHP_BIN`, `PHPIZE` and `PHP_CONFIG` when the target PHP uses versioned commands. Load `/opt/pcov/tools/pcov_manifest_tools.php` in reporters that use native records. For request-local collection on unmodified sources, pass the same directory for both roots to `reportData`. The lock includes the mbstring polyfill for PHP images without the extension.
 
 For a separate Composer build stage, follow the [tested Dockerfile](tests/Dockerfile). Run `verify.php` against the loaded extension and report autoloader in the target image. Upgrade by editing only Core's manifest, updating the archive checksum when PCOV changes and regenerating the lock with the new extension loaded. When the default report CSS changes, replace the body of `shared-coverage/assets/php-code-coverage.css` with the generated `_css/style.css`, preserving the copyright header and license.
 
@@ -46,11 +46,11 @@ $collection = new Php\Collection('/coverage', '/pcov-state');
 
 A record name contains ASCII letters, digits, underscores or hyphens. A child process may append a dot and a positive decimal PID without leading zeros, as in `worker.42`. Each name needs both a native export and matching JSON metadata. Adapter sidecars such as `worker.twig.json` must belong to an existing record and omit the PHP metadata keys `pcov` and `phpCoverageVersion`.
 
-Core writes a native `.pcov` or `.pcov.gz` file and a JSON sidecar with `phpCoverageVersion: 1`, run ID, mode, cache, reason, PCOV version and adapter metadata. The reader also accepts the existing unversioned sidecars from MageLens and PHPLens. A non-null `attempt` must be a 32-character lowercase hexadecimal ID. Missing and null attempts are grouped as `unattributed`.
+Core writes a native `.pcov` or `.pcov.gz` file and a JSON sidecar with `phpCoverageVersion: 1`, run ID, mode, cache, reason, PCOV version and adapter metadata. The reader also accepts legacy sidecars without `phpCoverageVersion`. A non-null `attempt` must be a 32-character lowercase hexadecimal ID. Missing and null attempts are grouped as `unattributed`.
 
 ## Reporting
 
-Load the matching PCOV manifest tools and Composer autoloader in the reporter. Recompute the deployment ID in the adapter. Keep Twig and Magento XML processing, command identity checks, failure diagnostics and publication of immutable manifests there.
+Load the matching PCOV manifest tools and Composer autoloader in the reporter. Recompute the deployment ID in the adapter. Keep template and XML processing, command identity checks, failure diagnostics and publication of immutable manifests there.
 
 ```php
 $records = Php\mergeRecords($directory, $run['id'], $state, $currentDeploymentId);

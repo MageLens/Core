@@ -131,7 +131,7 @@ $collect = static function (string $name, bool $flag, ?string $owner, array $sta
     $execute($flag);
     Php\exportRecord("$raw/$name", $run, $state, ['attempt' => $owner]);
 };
-// MarkoLens collects the current request directly and reports against the same source tree.
+// Request-local collection can use the same tree for runtime and original sources.
 $execute(true);
 $local = pcov\collect(pcov\inclusive, array_keys($scope));
 $localHashes = ['src/mixed.phtml' => $scope[$mixed], 'src/unused.php' => $scope["$runtime/unused.php"]];
