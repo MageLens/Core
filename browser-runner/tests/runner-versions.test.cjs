@@ -13,7 +13,7 @@ test('both runner selections use the exact optional peers in the package and loc
     const manifest = require('../../package.json');
     const lock = require('../../package-lock.json').packages;
     assert.equal(runnerVersions.cypress, source.version);
-    for (const name of ['cypress', '@playwright/test']) {
+    for (const name of ['cypress', '@cypress/code-coverage', '@playwright/test']) {
         assert.match(runnerVersions[name], /^\d+\.\d+\.\d+$/);
         for (const entry of [manifest, lock['']]) {
             assert.equal(entry.peerDependencies[name], runnerVersions[name]);
@@ -21,6 +21,11 @@ test('both runner selections use the exact optional peers in the package and loc
         }
         assert.equal(lock['node_modules/' + name], undefined);
     }
+});
+
+test('the adapter tracked by Dependabot matches the optional coverage peer', () => {
+    const {devDependencies} = require('./coverage/package.json');
+    assert.equal(devDependencies['@cypress/code-coverage'], runnerVersions['@cypress/code-coverage']);
 });
 
 for (const stale of [null, '@playwright/test', 'playwright', 'playwright-core']) {

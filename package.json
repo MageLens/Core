@@ -1,6 +1,6 @@
 {
   "name": "@magelens/core",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "description": "Shared tools for browser testing and coverage reporting",
   "license": "Elastic-2.0",
   "files": [
@@ -58,11 +58,15 @@
     "./environmentAdapter/v1/ddev.sh": "./environment-adapter/v1/ddev.sh"
   },
   "peerDependencies": {
+    "@cypress/code-coverage": "4.1.4",
     "@playwright/test": "1.66.1",
     "cypress": "16.6.0",
     "istanbul-lib-coverage": "3.2.2"
   },
   "peerDependenciesMeta": {
+    "@cypress/code-coverage": {
+      "optional": true
+    },
     "@playwright/test": {
       "optional": true
     },

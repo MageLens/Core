@@ -1,0 +1,13 @@
+{
+  "name": "cypress-coverage-smoke",
+  "private": true,
+  "license": "Elastic-2.0",
+  "scripts": {
+    "test": "node smoke.cjs"
+  },
+  "devDependencies": {
+    "@cypress/code-coverage": "4.1.4",
+    "@magelens/core": "file:../../..",
+    "cypress": "*"
+  }
+}
