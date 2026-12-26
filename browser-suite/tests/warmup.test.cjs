@@ -43,20 +43,23 @@ test('module diagnostics include only enabled, unresolved dependencies', () => {
     assert.deepEqual(pendingModules(), []);
 });
 
-function launch({broken, httpError, fixtures = projectFixtures} = {}) {
+function launch({broken, httpError, fixtures = projectFixtures, onHash} = {}) {
     const events = [];
     const context = new EventEmitter();
     context.addInitScript = script => assert.equal(script, disablePageTransitions);
-    const page = {
+    const page = Object.assign(new EventEmitter(), {
         context: () => context,
         goto(url) {
             events.push(url);
             if (broken) context.emit('weberror', {error: () => new Error('application crashed')});
-            if (new URL(url).hash) return null;
+            if (new URL(url).hash) {
+                onHash?.(page, events);
+                return null;
+            }
             return {ok: () => !httpError, status: () => 503};
         },
         waitForLoadState(state) { assert.equal(state, 'networkidle'); }
-    };
+    });
     const browser = {
         browserType: () => ({name: () => 'chromium'}),
         newBrowserCDPSession: () => ({
@@ -79,7 +82,7 @@ function launch({broken, httpError, fixtures = projectFixtures} = {}) {
         },
         onReady(current) { assert.equal(current, page); events.push('ready'); }
     });
-    return {events, run};
+    return {events, run, page};
 }
 
 test('Playwright warms a fresh browser without a collector and reports the observed product', async () => {
@@ -90,10 +93,37 @@ test('Playwright warms a fresh browser without a collector and reports the obser
 });
 
 test('Playwright runs readiness checks after same-document hash navigation', async () => {
-    const {events, run} = launch({fixtures: {shop: {warmupPaths: ['/#/checkout']}}});
+    const {events, run, page} = launch({
+        fixtures: {shop: {warmupPaths: ['/#/checkout']}},
+        onHash(current, events) {
+            const request = {};
+            current.emit('request', request);
+            setTimeout(() => {
+                events.push('loaded');
+                current.emit('requestfinished', request);
+            }, 550);
+        }
+    });
     assert.equal((await run()).status, 'passed');
     assert.deepEqual(events, ['detached', 'initialized', 'https://app.test/', 'ready',
-        'https://app.test/#/checkout', 'ready', 'checked', 'closed']);
+        'https://app.test/#/checkout', 'loaded', 'ready', 'checked', 'closed']);
+    assert.deepEqual(page.eventNames(), []);
+});
+
+test('Playwright catches application errors following an asynchronous hash route request', async () => {
+    const {events, run, page} = launch({
+        fixtures: {shop: {warmupPaths: ['/#/checkout']}},
+        onHash(current) {
+            const request = {};
+            setTimeout(() => current.emit('request', request), 50);
+            setTimeout(() => current.emit('requestfailed', request), 350);
+            setTimeout(() => current.context().emit('weberror', {error: () => new Error('route crashed')}), 600);
+        }
+    });
+    await assert.rejects(run(), /route crashed/);
+    assert.equal(events.filter(event => event === 'ready').length, 1);
+    assert.equal(events.at(-1), 'closed');
+    assert.deepEqual(page.eventNames(), []);
 });
 
 test('HTTP and uncaught application errors fail warm-up and close the browser', async () => {

@@ -46,6 +46,42 @@ async function playwrightBrowser(browser) {
     }
 }
 
+async function visitWarmupPage(page, path, baseURL) {
+    // Hash navigation reuses the document's networkidle state. Track requests
+    // before goto so even a synchronous hashchange handler starts a fresh wait.
+    const pending = new Set();
+    let idleTimer, deadline, resolveIdle;
+    function started(request) {
+        pending.add(request);
+        clearTimeout(idleTimer);
+    }
+    function settled(request) {
+        if (pending.delete(request) && !pending.size && resolveIdle) idleTimer = setTimeout(resolveIdle, 500);
+    }
+    page.on('request', started);
+    page.on('requestfinished', settled);
+    page.on('requestfailed', settled);
+    try {
+        const response = await page.goto(new URL(path, baseURL).href, {timeout});
+        if (response !== null) {
+            if (!response.ok()) throw new Error(`Warm-up ${path} HTTP ${response.status()}`);
+            await page.waitForLoadState('networkidle', {timeout});
+            return;
+        }
+        await new Promise((resolve, reject) => {
+            resolveIdle = resolve;
+            if (!pending.size) idleTimer = setTimeout(resolve, 500);
+            deadline = setTimeout(() => reject(new Error(`Warm-up ${path} did not reach network idle`)), timeout);
+        });
+    } finally {
+        clearTimeout(deadline);
+        clearTimeout(idleTimer);
+        page.off('request', started);
+        page.off('requestfinished', settled);
+        page.off('requestfailed', settled);
+    }
+}
+
 async function warmupPlaywright({chromium, baseURL, projectFixtures, initialize, onReady}) {
     const paths = warmupPaths(projectFixtures);
     const browser = await chromium.launch({channel: 'chrome', headless: false});
@@ -59,10 +95,7 @@ async function warmupPlaywright({chromium, baseURL, projectFixtures, initialize,
         await context.addInitScript(disablePageTransitions);
         const finish = await initialize?.(context);
         for (const path of paths) {
-            const response = await page.goto(new URL(path, baseURL).href, {timeout});
-            // Same-document navigation (for example, a hash route) has no HTTP response.
-            if (response !== null && !response.ok()) throw new Error(`Warm-up ${path} HTTP ${response.status()}`);
-            await page.waitForLoadState('networkidle', {timeout});
+            await visitWarmupPage(page, path, baseURL);
             if (errors.length) break;
             await onReady?.(page);
         }
