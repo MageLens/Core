@@ -60,6 +60,23 @@ test('each runner reads only its own inputs and retains the unvisited library', 
     assert.throws(() => [...browserInputs('unknown')], /Unknown browser runner/);
 });
 
+test('explicit Playwright inputs reject aggregates, unrelated files and duplicate snapshots', t => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'istanbul-inputs-'));
+    t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
+    const snapshot = path.join(directory, 'playwright-first.json');
+    const aggregate = path.join(directory, 'out.json');
+    const other = path.join(directory, 'other.json');
+    for (const file of [snapshot, aggregate, other]) fs.writeFileSync(file, JSON.stringify(fixture().inputs[0]));
+    const read = snapshots => [...browserInputs('playwright', {directory, snapshots})];
+    for (const file of [aggregate, other]) assert.throws(() => read([snapshot, file]), /Invalid Playwright snapshot/);
+    for (const alias of [snapshot, path.relative('.', snapshot)]) {
+        assert.throws(() => read([snapshot, alias]), /Duplicate Playwright snapshot/);
+    }
+    const link = path.join(directory, 'playwright-link.json');
+    fs.symlinkSync(aggregate, link);
+    assert.throws(() => read([link]), /Invalid Playwright snapshot/);
+});
+
 test('a malformed browser file cannot disappear behind a valid snapshot', t => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'istanbul-inputs-'));
     t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
@@ -231,6 +248,31 @@ test('unvisited files require the exact mapped counter IDs and branch widths', (
     }
 });
 
+test('invalid map locations fail even for unvisited files or identical snapshots', () => {
+    for (const change of [
+        file => { file.statementMap[0] = null; },
+        file => { file.statementMap[0] = {}; },
+        file => { file.statementMap[0] = {start: {}, end: {}}; },
+        file => { file.statementMap[0].start.line = 0; },
+        file => { file.statementMap[0].end.column = -1; },
+        file => { file.statementMap[0].start.column = 9; },
+        file => { file.fnMap[0].loc = {}; },
+        file => { file.fnMap[0].decl = null; },
+        file => { file.branchMap[0].loc = {}; },
+        file => { file.branchMap[0].locations[0] = {start: {}, end: {}}; },
+        file => { file.branchMap[0].locations[1] = {start: {}, end: loc.end}; },
+        file => { file.branchMap[0].locations[1] = null; },
+        file => { file.branchMap[0].type = 'binary-expr'; file.branchMap[0].locations[1] = {start: {}, end: {}}; }
+    ]) {
+        const input = fixture();
+        input.baseline[library] = JSON.parse(JSON.stringify(input.baseline[library]));
+        change(input.baseline[library]);
+        assert.throws(() => mergeCounters(input), /Invalid JavaScript baseline location/);
+        input.inputs.push({[library]: structuredClone(input.baseline[library])});
+        assert.throws(() => mergeCoverage(input), /Invalid JavaScript baseline location/);
+    }
+});
+
 test('optional truthiness counters match only binary expression branches', () => {
     const input = fixture();
     const file = input.baseline[library];
@@ -256,4 +298,12 @@ test('implicit else locations match across JSON without hiding a changed coordin
     assert.ok(Object.hasOwn(branch.locations[1].start, 'line'));
     snapshot.branchMap[0].locations[1].start.line = 2;
     assert.throws(() => mergeCoverage(input), /instrumentation is stale/);
+});
+
+test('ignoring the if arm can leave only an implicit else', () => {
+    const input = fixture();
+    const file = input.baseline[library];
+    file.branchMap[0].locations = [{start: {}, end: {}}];
+    file.b[0] = [0];
+    assert.equal(mergeCoverage(input).libraries.getCoverageSummary().branches.total, 1);
 });

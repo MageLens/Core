@@ -64,9 +64,18 @@ function* browserInputs(runner, {directory = '.nyc_output', snapshots} = {}) {
     }
     if (runner !== 'playwright') throw new Error('Unknown browser runner');
     if (!snapshots && !fs.existsSync(directory)) return;
+    const isSnapshot = file => /^playwright-.*\.json$/.test(path.basename(file));
     const files = snapshots ?? fs.readdirSync(directory)
-        .filter(file => /^playwright-.*\.json$/.test(file)).map(file => path.join(directory, file));
-    for (const file of files) yield read(file);
+        .filter(isSnapshot).map(file => path.join(directory, file));
+    const seen = new Set();
+    for (const file of files) {
+        if (typeof file !== 'string' || !isSnapshot(file)) throw new Error(`Invalid Playwright snapshot: ${file}`);
+        const resolved = fs.realpathSync(file);
+        if (!isSnapshot(resolved)) throw new Error(`Invalid Playwright snapshot: ${file}`);
+        if (seen.has(resolved)) throw new Error(`Duplicate Playwright snapshot: ${file}`);
+        seen.add(resolved);
+        yield read(resolved);
+    }
 }
 
 function isRecord(value) {
@@ -109,6 +118,34 @@ function checkBaselineGroup(file, counts, map, branches = false) {
     if (Object.keys(counts).length !== Object.keys(map).length) invalid();
 }
 
+function validPosition({line, column}) {
+    return Number.isSafeInteger(line) && line > 0 && Number.isSafeInteger(column) && column >= 0;
+}
+
+function checkLocations(file, statementMap, fnMap, branchMap) {
+    const invalid = () => { throw new Error(`Invalid JavaScript baseline location: ${file}`); };
+    const check = (loc, implicitElse = false) => {
+        if (!isRecord(loc) || !isRecord(loc.start) || !isRecord(loc.end)) invalid();
+        const {start, end} = loc;
+        if (implicitElse && start.line === undefined && start.column === undefined &&
+            end.line === undefined && end.column === undefined) return;
+        if (!validPosition(start) || !validPosition(end) || end.line < start.line ||
+            (end.line === start.line && end.column < start.column)) invalid();
+    };
+    for (const loc of Object.values(statementMap)) check(loc);
+    for (const fn of Object.values(fnMap)) {
+        check(fn?.loc);
+        check(fn.decl);
+    }
+    for (const branch of Object.values(branchMap)) {
+        check(branch.loc);
+        // An ignored 'if' can leave the implicit 'else' as the only path.
+        for (const [index, loc] of branch.locations.entries()) {
+            check(loc, branch.type === 'if' && index === branch.locations.length - 1);
+        }
+    }
+}
+
 function checkBaseline(baseline) {
     for (const file of baseline.files()) {
         const {path, s, f, b, bT, statementMap, fnMap, branchMap} = baseline.fileCoverageFor(file).data;
@@ -116,6 +153,7 @@ function checkBaseline(baseline) {
         checkBaselineGroup(file, s, statementMap);
         checkBaselineGroup(file, f, fnMap);
         checkBaselineGroup(file, b, branchMap, true);
+        checkLocations(file, statementMap, fnMap, branchMap);
         if (bT !== undefined) {
             // Istanbul only tracks truthiness for logical expressions.
             const logical = Object.entries(branchMap).filter(([, branch]) => branch.type === 'binary-expr');
