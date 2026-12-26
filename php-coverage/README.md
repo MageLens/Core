@@ -44,6 +44,8 @@ $collection = new Php\Collection('/coverage', '/pcov-state');
 - Capture the lock in the shutdown handler. Call `pcov\stop()`, finish the hooks and call `Php\exportRecord($base, $token, $state, $metadata)`. Use a unique filename without a suffix in the run directory for `$base`. On failure write a `.error` sidecar. Close the lock with `fclose($lock)` in a `finally` block after all writes.
 - Call `$collection->stop()` before reporting. This waits for active requests and closes the run. Repeated stops are safe.
 
+A record name contains ASCII letters, digits, underscores or hyphens. A child process may append a dot and a positive decimal PID without leading zeros, as in `worker.42`. Each name needs both a native export and matching JSON metadata. Adapter sidecars such as `worker.twig.json` must belong to an existing record and omit the PHP metadata keys `pcov` and `phpCoverageVersion`.
+
 Core writes a native `.pcov` or `.pcov.gz` file and a JSON sidecar with `phpCoverageVersion: 1`, run ID, mode, cache, reason, PCOV version and adapter metadata. The reader also accepts the existing unversioned sidecars from MageLens and PHPLens. A non-null `attempt` must be a 32-character lowercase hexadecimal ID. Missing and null attempts are grouped as `unattributed`.
 
 ## Reporting
@@ -58,8 +60,8 @@ $coverage = Php\reportData($state['scope'], $records['merged'], $run['sources'],
 $attribution = Php\reportDataByTest($state['scope'], $records['byAttempt'], $run['sources'])->getData();
 ```
 
-The optional fifth argument to `mergeRecords` receives each record's name, metadata and the map of record names to loader paths. Use it for adapter-specific checks and summaries. The returned `paths` map also supports native manifest bootstrap after full discovery. Only publish a manifest when all scoped files have been discovered and their fingerprints match. A native fallback marks the manifest invalid and fails the merge.
+The optional fifth argument to `mergeRecords` receives each record's name, metadata and the map of record names to loader paths. Use it for adapter-specific checks and summaries. The returned `paths` map also supports native manifest bootstrap after full discovery. Only publish a manifest when all scoped files have been discovered and their fingerprints match. Discovery accepts only explicit full exports. A native fallback marks the manifest invalid and fails the merge, even if PCOV could not open the manifest.
 
-Both report functions take optional original and runtime root paths, defaulting to `/source` and `/var/www/html`. The original hashes use `src/<relative-path>` keys. Runtime files can contain instrumentation. Core verifies the originals, includes unvisited files and removes markup and non-executable lines after range expansion. Read test indexes from `lineCoverage()` and resolve them through `testIds()`.
+Both report functions take optional original and runtime root paths, defaulting to `/source` and `/var/www/html`. The original hashes use `src/<relative-path>` keys. Runtime files can contain instrumentation. Core verifies the originals, includes unvisited files and removes markup and non-executable lines after range expansion. For each file hit by an attempt, `byAttempt` includes the executable inventory with PCOV values `1` for hits and `-1` for misses. Read test indexes from `lineCoverage()` and resolve them through `testIds()`.
 
 Run `npm run test:php` from the repository root with Docker to exercise real PCOV exports, manifest hits, source checks, Clover and per-test coverage.

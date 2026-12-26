@@ -31,6 +31,21 @@ function rejects(callable $action, string $message): void
     throw new RuntimeException("Expected rejection: $message");
 }
 
+function checkPartialCoverage(array $scope, array $records, array $hashes, string $original, string $runtime): void
+{
+    $aggregate = Php\reportData($scope, $records['merged'], $hashes, 'suite', $original, $runtime);
+    $attributed = Php\reportDataByTest($scope, $records['byAttempt'], $hashes, $original, $runtime);
+    $hasUnused = isset($scope["$runtime/unused.php"]);
+    foreach ([$aggregate, $attributed] as $coverage) {
+        $report = $coverage->getReport();
+        check($report->numberOfExecutedLines() === 3 && $report->numberOfExecutableLines() === ($hasUnused ? 5 : 4),
+            'Aggregate and per-test reports must retain the full executable inventory');
+        $lines = $coverage->getData()->lineCoverage();
+        check($lines["$original/mixed.phtml"][5] === [] && (!$hasUnused || $lines["$original/unused.php"][2] === []),
+            'Missed lines must remain executable without test owners');
+    }
+}
+
 // Each test run has a disposable container.
 $root = '/tmp/coverage';
 mkdir($root);
@@ -124,6 +139,7 @@ $localLines = Php\reportData($scope, $local, $localHashes, 'HTTP', $runtime, $ru
 check(!empty($localLines[$mixed][3]) && $localLines[$mixed][5] === [] && $localLines["$runtime/unused.php"][2] === [],
     'Request-local coverage lost an executed, missed or unvisited line');
 $collect('first', true, $attempt, $state);
+checkPartialCoverage($scope, $read(), $hashes, $original, $runtime);
 $collect('second', false, null, $state);
 $ownersByName = [];
 $result = Php\mergeRecords($raw, $run, $state, $deployment,
@@ -150,6 +166,8 @@ $tests = Php\reportDataByTest($scope, $result['byAttempt'], $hashes, $original, 
 $owners = static fn(int $line) => array_values(array_intersect_key($tests->testIds(), $tests->lineCoverage()["$original/mixed.phtml"][$line]));
 check($owners(3) === [$attempt] && $owners(5) === ['unattributed'], 'Mixed test owners');
 check($owners(9) === [$attempt, 'unattributed'], 'Lost a shared line');
+check($result['byAttempt'][$attempt][$mixed][5] === -1 && $result['byAttempt']['unattributed'][$mixed][3] === -1,
+    'An attempt inherited another attempt’s hit');
 
 $metadata = json_decode(file_get_contents("$raw/first.json"), true);
 foreach (['run' => $attempt, 'pcov' => '0.0', 'attempt' => 'bad', 'phpCoverageVersion' => 2] as $key => $value) {
@@ -164,10 +182,25 @@ check($read()['merged'] === $result['merged'], 'Legacy request changed');
 touch("$raw/second.error");
 rejects($read, 'Missing or failed');
 unlink("$raw/second.error");
-touch("$raw/first.extra.json");
-touch("$raw/missing.42.json");
+// Only a positive child PID can follow a dot in a request name.
+foreach (['worker.abc', 'first.abc', 'worker.0', '.hidden', 'worker.1.2'] as $name) {
+    rejects(fn() => $collect($name, true, $attempt, $state), 'Invalid PHP request record name');
+    check(!file_exists("$raw/$name.pcov") && !file_exists("$raw/$name.json"), 'Rejected name produced artifacts');
+    copy("$raw/first.json", "$raw/$name.json");
+    rejects($read, 'Missing native');
+    copy("$raw/first.pcov", "$raw/$name.pcov");
+    rejects($read, 'Invalid PHP request record name');
+    unlink("$raw/$name.pcov");
+    unlink("$raw/$name.json");
+}
+$collect('first.42', true, $attempt, $state);
+file_put_contents("$raw/first.extra.json", json_encode(['run' => $run, 'hits' => []]));
+file_put_contents("$raw/first.42.extra.json", '{}');
+check(isset($read()['paths']['first.42']), 'Lost child export or rejected platform sidecars');
+unlink("$raw/first.42.extra.json");
+unlink("$raw/first.42.pcov");
 rejects($read, 'Missing native');
-unlink("$raw/missing.42.json");
+unlink("$raw/first.42.json");
 $wrong = str_repeat('f', 64);
 rejects(fn() => Php\mergeRecords($raw, $run, $state, $wrong), 'Deployment changed');
 rejects(fn() => Php\mergeRecords($raw, $run, ['identity' => ['id' => $wrong]] + $state, $wrong), 'identity mismatch');
@@ -182,19 +215,40 @@ file_put_contents("$original/unused.php", $files['unused.php']);
 rename("$original/unused.php", "$original/link.php");
 symlink("$original/link.php", "$original/unused.php");
 rejects(fn() => Php\reportData($scope, [], $hashes, 'fixture', $original, $runtime), 'missing or changed');
+unlink("$original/unused.php");
+rename("$original/link.php", "$original/unused.php");
 
 // Bootstrap only the discovered file, then exercise a real hit-only export.
 $manifest = "$root/manifest.pcov";
 pcov_manifest_bootstrap($manifest, $deployment, array_values($result['paths']));
-foreach (glob("$raw/*") as $path) unlink($path);
 $reuse = ['scope' => [$mixed => $scope[$mixed]], 'manifest' => $manifest, 'records' => 'compressed'] + $state;
+rejects(fn() => Php\mergeRecords($raw, $run, ['records' => 'raw'] + $reuse, $deployment), 'Expected manifest hit');
+check(!is_file("$manifest.invalid"), 'Explicit discovery must not invalidate an unrelated manifest');
+foreach (glob("$raw/*") as $path) unlink($path);
+$missing = "$root/missing.pcov";
+$fallback = ['manifest' => $missing] + $reuse;
+$collect('fallback', true, $attempt, $fallback);
+$metadata = json_decode(file_get_contents("$raw/fallback.json"), true);
+check($metadata['reason'] === 'manifest-open', 'Expected a real manifest-open fallback');
+// The native reason remains authoritative even if the sidecar claims full discovery.
+file_put_contents("$raw/fallback.json", json_encode(['reason' => 'explicit-full', 'mode' => 'full'] + $metadata));
+rejects(fn() => Php\mergeRecords($raw, $run, ['manifest' => null] + $fallback, $deployment), 'Expected full discovery');
+rejects(fn() => Php\mergeRecords($raw, $run, $fallback, $deployment), 'Native full fallback');
+check(is_file("$missing.invalid"), 'Missing manifest was not fenced');
+copy($manifest, $missing);
+unlink("$missing.invalid");
+rejects(fn() => Php\mergeRecords($raw, $run, $fallback, $deployment), 'Native full fallback');
+check(is_file("$missing.invalid"), 'Restoring the manifest hid its earlier failure');
+unlink("$raw/fallback.pcov.gz");
+unlink("$raw/fallback.json");
 $collect('first', true, $attempt, $reuse);
 rejects($read, 'storage');
 $hits = Php\mergeRecords($raw, $run, $reuse, $deployment);
 rejects(fn() => Php\mergeRecords($raw, $run, ['manifest' => null] + $reuse, $deployment), 'Expected full discovery');
 rejects(fn() => Php\mergeRecords($raw, $run, ['scope' => $scope] + $reuse, $deployment), 'manifest does not match');
 check($hits['merged'][$mixed][5] === -1 && $hits['byAttempt'][$attempt][$mixed][3] === 1, 'Manifest lost zero or hit lines');
-check(!isset($hits['byAttempt'][$attempt][$mixed][5]), 'Attributed an unexecuted line');
+check($hits['byAttempt'][$attempt][$mixed][5] === -1, 'Lost the missed branch in a hit-only export');
+checkPartialCoverage($reuse['scope'], $hits, $hashes, $original, $runtime);
 unlink("$raw/first.json");
 rejects(fn() => Php\mergeRecords($raw, $run, $reuse, $deployment), 'Missing PHP request metadata');
 file_put_contents("$raw/first.pcov.gz", 'plain');

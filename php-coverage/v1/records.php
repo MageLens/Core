@@ -12,6 +12,14 @@ namespace MageLens\Core\PhpCoverage\V1;
 use RuntimeException;
 
 const RECORD_VERSION = 1;
+// PCOV record format v1, pcov_dump.c. A failed manifest open also has a zero manifest ID.
+const REASON_MATCH = 0;
+const REASON_EXPLICIT_FULL = 9;
+
+function validRecordName(string $name): bool
+{
+    return preg_match('/^[A-Za-z0-9_-]+(?:\.[1-9][0-9]*)?$/D', $name) === 1;
+}
 
 function compressRecord(string $raw): string
 {
@@ -34,19 +42,25 @@ function recordPaths(string $directory, ?string $storage): array
     if (!in_array($storage, [null, 'raw', 'compressed'], true)) {
         throw new RuntimeException('Unknown PHP record storage');
     }
+    if (!is_dir($directory)) return [];
     $compressed = $storage === 'compressed';
-    if (glob("$directory/*" . ($compressed ? '.pcov' : '.pcov.gz'))) {
-        throw new RuntimeException('PHP records do not match the run storage: ' . ($compressed
-            ? 'compressed (a raw record remains; a request may have been interrupted during compression)' : 'raw'));
-    }
     $suffix = $compressed ? '.pcov.gz' : '.pcov';
     $records = [];
-    foreach (glob("$directory/*$suffix") as $path) {
+    foreach (new \FilesystemIterator($directory) as $entry) {
+        $filename = $entry->getFilename();
+        if (str_ends_with($filename, $compressed ? '.pcov' : '.pcov.gz')) {
+            throw new RuntimeException('PHP records do not match the run storage: ' . ($compressed
+                ? 'compressed (a raw record remains; a request may have been interrupted during compression)' : 'raw'));
+        }
+        if (!str_ends_with($filename, $suffix)) continue;
+        $name = substr($filename, 0, -strlen($suffix));
+        if (!validRecordName($name)) throw new RuntimeException('Invalid PHP request record name');
+        $path = $entry->getPathname();
         // The zlib wrapper passes plain files through unchanged. Require gzip with DEFLATE.
         if ($compressed && @file_get_contents($path, false, null, 0, 3) !== "\x1f\x8b\x08") {
             throw new RuntimeException('Invalid gzip header in PHP coverage record: ' . basename($path));
         }
-        $records[basename($path, $suffix)] = ($compressed ? 'compress.zlib://' : '') . $path;
+        $records[$name] = ($compressed ? 'compress.zlib://' : '') . $path;
     }
     ksort($records, SORT_STRING);
     return $records;
@@ -56,6 +70,9 @@ function recordPaths(string $directory, ?string $storage): array
 function exportRecord(string $base, string $run, array $state, array $metadata): void
 {
     if (!validId($run)) throw new RuntimeException('Invalid PHP coverage run');
+    if (!validRecordName(basename($base)) || str_ends_with($base, '/')) {
+        throw new RuntimeException('Invalid PHP request record name');
+    }
     if (!function_exists('pcov\\export')) {
         throw new RuntimeException('VitaliyBoyko PCOV native export is unavailable');
     }
@@ -100,6 +117,33 @@ function readMetadata(string $path, string $run): array
     return $metadata;
 }
 
+function checkRecordPairs(string $directory, array $paths): void
+{
+    if (!$paths) throw new RuntimeException('Missing or failed PHP collection');
+    foreach (new \FilesystemIterator($directory) as $entry) {
+        if ($entry->getExtension() === 'error') throw new RuntimeException('Missing or failed PHP collection');
+        if ($entry->getExtension() !== 'json') continue;
+        $name = $entry->getBasename('.json');
+        if (isset($paths[$name])) continue;
+
+        // Only a named sidecar of an existing request may lack its own export.
+        // Old PHP metadata can also have a dotted name and must not be skipped.
+        if (preg_match('/^(.+)\.[A-Za-z][A-Za-z0-9_-]*$/D', $name, $match) && isset($paths[$match[1]])) {
+            $data = json_decode(file_get_contents($entry->getPathname()), true);
+            if (is_array($data) && !array_key_exists('phpCoverageVersion', $data) &&
+                !array_key_exists('pcov', $data)) continue;
+        }
+        throw new RuntimeException('Missing native PHP request record');
+    }
+}
+
+function rejectFallback(string $manifest): never
+{
+    // Keep the immutable generation for old records, but fence it from reuse.
+    pcov_atomic_publish($manifest . '.invalid', 'Native full fallback requires fresh discovery');
+    throw new RuntimeException('Native full fallback detected. Rerun coverage to rebuild the manifest.');
+}
+
 function mergeManifest(string $manifest, string $deploymentId, array $scope, array $paths): array
 {
     $base = pcov_record_load($manifest);
@@ -109,11 +153,7 @@ function mergeManifest(string $manifest, string $deploymentId, array $scope, arr
     }
     unset($base);
     $result = pcov_manifest_merge($manifest, array_values($paths));
-    if (!$result['coverage_complete']) {
-        // Keep the immutable generation for old records, but fence it from reuse.
-        pcov_atomic_publish($manifest . '.invalid', 'Native full fallback requires fresh discovery');
-        throw new RuntimeException('Native full fallback detected. Rerun coverage to rebuild the manifest.');
-    }
+    if (!$result['coverage_complete']) rejectFallback($manifest);
     return $result['coverage'];
 }
 
@@ -131,19 +171,9 @@ function mergeRecords(string $directory, string $run, array $state, string $depl
         throw new RuntimeException('Deployment changed during the suite');
     }
     $paths = recordPaths($directory, $state['records'] ?? null);
-    if (!$paths || glob("$directory/*.error")) {
-        throw new RuntimeException('Missing or failed PHP collection');
-    }
+    checkRecordPairs($directory, $paths);
     $scope = $state['scope'];
     $manifest = $state['manifest'];
-    // Platform sidecars use additional suffixes. A request or child process
-    // with metadata but no native export must not disappear from the report.
-    foreach (glob("$directory/*.json") as $path) {
-        $name = basename($path, '.json');
-        if (preg_match('/^[^.]+(?:\.[1-9][0-9]*)?$/D', $name) && !isset($paths[$name])) {
-            throw new RuntimeException('Missing native PHP request record');
-        }
-    }
     $merged = $byAttempt = [];
     foreach ($paths as $name => $path) {
         $metadata = readMetadata("$directory/$name.json", $run);
@@ -151,14 +181,21 @@ function mergeRecords(string $directory, string $run, array $state, string $depl
         if ($record['php_version_id'] !== PHP_VERSION_ID || $record['environment_id'] !== $deploymentId) {
             throw new RuntimeException('Record runtime/deployment identity mismatch');
         }
-        if ($manifest === null && ($record['record_type'] !== PCOV_RECORD_FULL ||
-            $record['manifest_id'] !== str_repeat('0', 64))) {
-            throw new RuntimeException('Expected full discovery records');
+        if ($manifest === null) {
+            if ($record['record_type'] !== PCOV_RECORD_FULL || $record['reason'] !== REASON_EXPLICIT_FULL ||
+                $record['manifest_id'] !== str_repeat('0', 64)) {
+                throw new RuntimeException('Expected full discovery records');
+            }
+        } elseif ($record['record_type'] === PCOV_RECORD_FULL && $record['reason'] > REASON_MATCH &&
+            $record['reason'] < REASON_EXPLICIT_FULL) {
+            // Handle fallback before the native merger tries to open or match the failed manifest.
+            rejectFallback($manifest);
+        } elseif ($record['record_type'] !== PCOV_RECORD_HITS || $record['reason'] !== REASON_MATCH) {
+            throw new RuntimeException('Expected manifest hit records');
         }
         $owner = $metadata['attempt'] ?? 'unattributed';
         foreach ($record['records'] as $file => $lines) {
-            // The native merger checks hit records against their manifest and
-            // reports full fallbacks separately. Discovery can be partial.
+            // The native merger checks hit records against their manifest. Discovery can be partial.
             if ($manifest === null && (!isset($scope[$file]) || $record['fingerprint_status'][$file] !== 0 ||
                 $record['fingerprints'][$file] !== $scope[$file])) {
                 throw new RuntimeException("Changed or out-of-scope PHP source: $file");
@@ -172,6 +209,15 @@ function mergeRecords(string $directory, string $run, array $state, string $depl
     }
     if ($manifest !== null) {
         $merged = mergeManifest($manifest, $deploymentId, $scope, $paths);
+    }
+    // php-code-coverage only discovers entirely unvisited files. Restore the
+    // executable inventory for each file an attempt touched, without sharing hits.
+    foreach ($byAttempt as $owner => $files) {
+        foreach ($files as $file => $hits) {
+            if (count($hits) < count($merged[$file])) {
+                $byAttempt[$owner][$file] = array_replace(array_fill_keys(array_keys($merged[$file]), -1), $hits);
+            }
+        }
     }
     return ['merged' => $merged, 'byAttempt' => $byAttempt, 'paths' => $paths];
 }
