@@ -1,6 +1,6 @@
 {
   "name": "@magelens/core",
-  "version": "0.8.1",
+  "version": "0.9.0",
   "description": "Shared tools for browser testing and coverage reporting",
   "license": "Elastic-2.0",
   "files": [
@@ -10,6 +10,8 @@
     "browser-runner/cypress-source",
     "browser-runner/regressions",
     "browser-runner/README.md",
+    "browser-suite/v1",
+    "browser-suite/README.md",
     "compose-project/v1",
     "compose-project/README.md",
     "environment-adapter/v1",
@@ -35,6 +37,8 @@
   "exports": {
     "./browser-runner/v1": "./browser-runner/index.cjs",
     "./browser-runner/v1/*.sh": "./browser-runner/*.sh",
+    "./browser-suite/v1": "./browser-suite/v1/index.cjs",
+    "./browser-suite/v1/browser": "./browser-suite/v1/browser.cjs",
     "./compose-project/v1": "./compose-project/v1/index.sh",
     "./environment-adapter/v1": "./environment-adapter/v1/index.cjs",
     "./environment-adapter/v1/markshust.sh": "./environment-adapter/v1/markshust.sh",
