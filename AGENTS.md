@@ -16,6 +16,10 @@ Core must work without knowing which projects use it. Never name consumers or br
 
 A migration is complete when Core owns the only implementation. Remove the old code, tracked copies, generators that reproduce it and local fallbacks from every migrating repository. Keep only the dependency pin, verified loading, configuration and calls to the public API. Compatibility aliases must delegate to the same implementation.
 
+## Version tags
+
+Use plain numeric tags such as `v0.10.0` that match the package version. Keep feature names and explanations in the pull request. Never move an existing tag.
+
 ## Module naming
 
 Use lowercase kebab-case for top-level tool directories and their public package subpaths, for example `environment-adapter/` and `@magelens/core/environment-adapter/v1`. Keep legacy subpaths as compatibility aliases while supported consumers use them.

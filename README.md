@@ -24,14 +24,14 @@ When a host command runs before package installation, it can fetch the pinned ta
 
 ## Versioning
 
-Use one immutable SemVer Git tag per Core package version, in the form `v<version>`. Use SemVer prerelease tags such as `v0.1.0-report-preview.1` for review builds. Keep the tag and the root package version in sync. Create a new tag for each version.
+Use one immutable Git tag per Core package version in the form `vMAJOR.MINOR.PATCH`. Match the root package version and describe the changes in the pull request.
 
 Each consumer pins its own Core tag and commits the lockfile with the archive integrity. For example, use the tag archive as the `@magelens/core` dependency:
 
 ```json
 {
   "devDependencies": {
-    "@magelens/core": "https://codeload.github.com/MageLens/Core/tar.gz/refs/tags/v0.1.0-report-preview.1"
+    "@magelens/core": "https://codeload.github.com/MageLens/Core/tar.gz/refs/tags/v0.9.0"
   }
 }
 ```
