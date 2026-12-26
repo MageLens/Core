@@ -9,11 +9,17 @@ License: see LICENSE in the repository root.
 MageLens Core provides platform-independent tools for browser testing and coverage reporting. Each tool owns a top-level subdirectory containing its implementation, assets, tests and documentation.
 
 - [Browser runner](browser-runner/README.md) installs pinned Chrome, builds Cypress and verifies both browser runners.
-- [Compose project](compose-project/README.md) validates domains, saves project names and checks container ownership before running Compose.
+- [Compose project](compose-project/README.md) validates domains, saves project names and checks container and database volume ownership before running Compose.
 - [Environment adapter](environment-adapter/README.md) lets host commands run in development containers.
 - [Istanbul coverage](istanbul-coverage/README.md) validates and merges browser counters with the zero-hit file inventory.
 - [PHP coverage](php-coverage/README.md) pins PCOV and php-code-coverage, coordinates collection and maps verified lines to original sources and test attempts.
 - [Shared coverage](shared-coverage/README.md) renders coverage reports and adapts JavaScript, template, XML and HTML audit data.
+
+## Using shared tools
+
+Keep each implementation in Core. Remove the previous implementation when adopting a tool, including any bundled or generated copies in source control. Consumers supply configuration and call the versioned entry point.
+
+When a host command runs before package installation, it can fetch the pinned tag archive and cache it outside the checkout. Verify the archive against the locked checksum before each use. Stop on failure. A verified cache supports offline use after the first download.
 
 ## Versioning
 

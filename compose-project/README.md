@@ -6,7 +6,7 @@ License: see LICENSE in the repository root.
 
 # Compose project
 
-Bundle a byte-identical copy of `require.resolve('@magelens/core/compose-project/v1')` from the pinned Core package and compare it with the package in tests. Source that file from Bash 3.2 or newer. Installation needs no Node runtime, installed dependencies or network access for these helpers.
+Use Bash 3.2 or newer. Resolve the installed entry point with `require.resolve('@magelens/core/compose-project/v1')` or read `compose-project/v1/index.sh` from the [verified Core archive](../README.md#using-shared-tools) before Node is available. The example uses the verified package root as `$core`.
 
 ## Contract v1
 
@@ -26,7 +26,7 @@ The checkout check includes every service with a Compose configuration hash. Sta
 The v1 files retain their existing formats. FILE is a dotenv file with literal assignments. The last matching assignment wins. Writes require an existing file, preserve its mode and replace duplicate assignments. PIN is a single lowercase Compose project name followed by a newline. Its parent directory must exist before saving.
 
 ```bash
-source "$tools/compose-project.sh"
+source "$core/compose-project/v1/index.sh" || exit 1
 resolve_project() {
     core_resolve_compose_project "$settings" "$pin" "$default_project" "$1"
 }
