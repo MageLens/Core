@@ -11,7 +11,7 @@ MageLens Core is a library of platform-independent tools for [MageLens](https://
 - [Browser runner](browser-runner/README.md) installs pinned Chrome, builds Cypress and verifies both browser runners.
 - [Environment adapter](environment-adapter/README.md) gives MageLens host commands access to the application containers of a development environment.
 - [Istanbul coverage](istanbul-coverage/README.md) validates and merges browser counters with the zero-hit file inventory.
-- [PHP coverage](php-coverage/README.md) coordinates PCOV collection and maps verified PHP lines to original sources and test attempts.
+- [PHP coverage](php-coverage/README.md) pins PCOV and php-code-coverage for MageLens, PHPLens and MarkoLens, coordinates collection and maps verified lines to original sources and test attempts.
 - [Shared coverage](shared-coverage/README.md) renders coverage reports and adapts JavaScript, template, XML and HTML audit data.
 
 ## Versioning

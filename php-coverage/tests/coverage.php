@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 use MageLens\Core\PhpCoverage\V1 as Php;
 use SebastianBergmann\CodeCoverage\Report\Clover;
+use SebastianBergmann\CodeCoverage\Report\Html\Facade;
 
 require '/opt/report/vendor/autoload.php';
 require '/opt/pcov-tools/pcov_manifest_tools.php';
@@ -103,15 +104,25 @@ $deployment = str_repeat('e', 64);
 $state = ['identity' => ['id' => $deployment], 'scope' => $scope, 'manifest' => null];
 $read = static fn() => Php\mergeRecords($raw, $run, $state, $deployment);
 rejects($read, 'Missing or failed');
-$collect = static function (string $name, bool $flag, ?string $owner, array $state) use ($mixed, $raw, $run): void {
+$execute = static function (bool $flag) use ($mixed): void {
     pcov\clear();
     pcov\start();
     ob_start();
     include $mixed;
     ob_end_clean();
     pcov\stop();
+};
+$collect = static function (string $name, bool $flag, ?string $owner, array $state) use ($execute, $raw, $run): void {
+    $execute($flag);
     Php\exportRecord("$raw/$name", $run, $state, ['attempt' => $owner]);
 };
+// MarkoLens collects the current request directly and reports against the same source tree.
+$execute(true);
+$local = pcov\collect(pcov\inclusive, array_keys($scope));
+$localHashes = ['src/mixed.phtml' => $scope[$mixed], 'src/unused.php' => $scope["$runtime/unused.php"]];
+$localLines = Php\reportData($scope, $local, $localHashes, 'HTTP', $runtime, $runtime)->getData()->lineCoverage();
+check(!empty($localLines[$mixed][3]) && $localLines[$mixed][5] === [] && $localLines["$runtime/unused.php"][2] === [],
+    'Request-local coverage lost an executed, missed or unvisited line');
 $collect('first', true, $attempt, $state);
 $collect('second', false, null, $state);
 $ownersByName = [];
@@ -128,6 +139,10 @@ $lines = $report->getData()->lineCoverage();
 check($lines["$original/unused.php"][2] === [], 'Lost unvisited PHP');
 check(!isset($lines["$original/mixed.phtml"][8]) && !empty($lines["$original/mixed.phtml"][9]), 'Mixed markup incorrect');
 check(Php\phpTokenLines("<?php\r\n/* comment */\r\necho 'yes';\r\n?>\r\nhtml") === [3 => true], 'CRLF handling');
+(new Facade)->process($report->getReport(), "$root/html");
+$stylesheet = file_get_contents("$root/html/_css/style.css");
+check(str_ends_with(file_get_contents('/shared-coverage/assets/php-code-coverage.css'), $stylesheet),
+    'Refresh the shared report stylesheet from the locked php-code-coverage release');
 $xml = new SimpleXMLElement((new Clover)->process($report->getReport()));
 check((int) $xml->project->metrics['statements'] === array_sum(array_map('count', $lines)), 'Clover denominator changed');
 check(count($xml->xpath("//file[@name='$original/unused.php']/line[@num='2' and @count='0']")) === 1, 'Missing uncovered Clover line');

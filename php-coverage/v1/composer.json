@@ -1,0 +1,16 @@
+{
+    "name": "magelens/core-php-coverage",
+    "description": "Locked PHP coverage tools for MageLens Core",
+    "license": "Elastic-2.0",
+    "require": {
+        "ext-pcov": "2.1.4",
+        "phpunit/php-code-coverage": "14.7.2",
+        "symfony/polyfill-mbstring": "^1.3"
+    },
+    "extra": {
+        "pcov-source-sha256": "694c720fe44798251874e5657882b49081d2c81e502edcd8d71bb066a7536e91"
+    },
+    "config": {
+        "sort-packages": true
+    }
+}

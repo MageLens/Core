@@ -6,7 +6,27 @@ License: see LICENSE in the repository root.
 
 # PHP coverage
 
-Resolve `@magelens/core/php-coverage/v1` with Node's `require.resolve` and make the entire directory containing `index.php` available to the PHP processes. The adapter loads that file with `require_once`. The examples use PHP 8.4, VitaliyBoyko PCOV 2.1 with native export, its matching `pcov_manifest_tools.php`, and `phpunit/php-code-coverage` 14.
+Resolve `@magelens/core/php-coverage/v1` with Node's `require.resolve` and make the entire directory containing `index.php` available to the PHP processes. The adapter loads that file with `require_once`.
+
+## Shared PHP dependencies
+
+MageLens, PHPLens and MarkoLens select a Core tag. Core's [Composer manifest](v1/composer.json) pins both `ext-pcov` and `phpunit/php-code-coverage` and supplies the SHA-256 digest of the [MageLens PCOV](https://github.com/MageLens/PCOV) source archive. Install the [locked dependency tree](v1/composer.lock) in a dedicated report directory. Keep application and template packages separate.
+
+In an image with PHP development headers, curl, a compiler, make and Composer, use the following build steps. Here `core` is the installed Core package directory.
+
+```sh
+tools="$core/php-coverage/v1"
+sh "$tools/build-pcov.sh" /opt/pcov
+echo 'extension=/opt/pcov/pcov.so' > "$PHP_INI_DIR/conf.d/pcov.ini"
+mkdir -p /opt/report
+cp "$tools/composer.json" "$tools/composer.lock" /opt/report/
+composer install --working-dir=/opt/report --no-dev --no-plugins --no-scripts --prefer-dist
+php "$tools/verify.php" /opt/report/vendor/autoload.php
+```
+
+The build script verifies the archive before extraction. It outputs the extension, license and matching manifest tools under `/opt/pcov`. Set `PHP_BIN`, `PHPIZE` and `PHP_CONFIG` when the target PHP uses versioned commands. Load `/opt/pcov/tools/pcov_manifest_tools.php` in reporters that use native records. MarkoLens can keep its request-local collection and pass original files as both roots to `reportData`. The lock includes the mbstring polyfill for PHP images without the extension.
+
+For a separate Composer build stage, follow the [tested Dockerfile](tests/Dockerfile). Run `verify.php` against the loaded extension and report autoloader in the target image. Upgrade by editing only Core's manifest, updating the archive checksum when PCOV changes and regenerating the lock with the new extension loaded. When the default report CSS changes, replace the body of `shared-coverage/assets/php-code-coverage.css` with the generated `_css/style.css`, preserving the copyright header and license.
 
 ## Collection
 

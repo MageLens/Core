@@ -4,8 +4,14 @@
 # License: see LICENSE in the repository root.
 set -euo pipefail
 
-# PHP 8.4 with native PCOV 2.1.4, its manifest tools and php-code-coverage 14.
-docker run --rm --network none --entrypoint php \
-    -v "$(cd "$(dirname "$0")/.." && pwd):/php-coverage:ro" \
-    ghcr.io/magelens/php@sha256:317ff05cffb62d95d5ad81c8aa0e274372cd074c3c73ccbe3a838e3099c03291 \
-    -d auto_prepend_file= -d pcov.directory=/tmp -d pcov.exclude= /php-coverage/tests/coverage.php
+cd "$(dirname "$0")/.."
+image=$(mktemp)
+trap 'rm "$image"' EXIT
+test_php() {
+    docker build --iidfile "$image" "$@" -f tests/Dockerfile .
+    docker run --rm --network none -v "$PWD/tests:/php-coverage/tests:ro" \
+        -v "$PWD/../shared-coverage/assets:/shared-coverage/assets:ro" "$(cat "$image")"
+}
+
+test_php
+test_php --build-arg PHP_IMAGE=php:8.6-cli-bookworm@sha256:2f60422782f43c2c09507de56c8e9085aebcde8c8316b32332520383802115c4
