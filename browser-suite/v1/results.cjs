@@ -26,33 +26,61 @@ function playwrightState(test, useOutcome) {
     return {expected: 'passed', flaky: 'passed', unexpected: 'failed', skipped: 'skipped'}[test.outcome()] ?? 'failed';
 }
 
+function parseBrowser(description) {
+    let browser;
+    try { browser = JSON.parse(description); }
+    catch { return null; }
+    const {name, version} = browser || {};
+    if (typeof name !== 'string' || !name || typeof version !== 'string' || !version) return null;
+    return {name, version};
+}
+
 function reportedBrowser(cases, annotation) {
     let identity = null;
     for (const test of cases) {
-        const description = test.annotations?.find(item => item.type === annotation)?.description;
-        // A statically skipped test does not start the browser fixture.
-        if (!description && (!test.results.length || test.results.at(-1).status === 'skipped')) continue;
-        if (!description) return null;
-        let browser;
-        try { browser = JSON.parse(description); }
-        catch { return null; }
-        const {name, version} = browser || {};
-        if (typeof name !== 'string' || !name || typeof version !== 'string' || !version) return null;
-        if (identity && (name !== identity.name || version !== identity.version)) return null;
-        identity = {name, version};
+        for (const result of test.results) {
+            // TestCase.annotations describes only the final attempt.
+            const annotations = result.annotations ?? (test.results.length === 1 ? test.annotations : undefined);
+            const evidence = annotations?.filter(item => item.type === annotation) ?? [];
+            if (!evidence.length && result.status !== 'skipped') return null;
+            for (const {description} of evidence) {
+                const browser = parseBrowser(description);
+                if (!browser) return null;
+                if (identity && (browser.name !== identity.name || browser.version !== identity.version)) return null;
+                identity = browser;
+            }
+        }
     }
     return identity;
 }
 
+function playwrightSpec(test) {
+    for (let suite = test.parent; suite; suite = suite.parent) {
+        if (suite.type === 'file') return suite.location?.file ?? test.location.file;
+    }
+    return test.location.file;
+}
+
+function testCounts(tests) {
+    const counts = {totalTests: tests.length, totalPassed: 0, totalFailed: 0, totalPending: 0, totalSkipped: 0};
+    for (const test of tests) {
+        switch (test?.status) {
+            case 'passed': counts.totalPassed++; break;
+            case 'pending': counts.totalPending++; break;
+            case 'skipped': counts.totalSkipped++; break;
+            case 'failed':
+            case 'timedOut':
+            case 'interrupted': counts.totalFailed++; break;
+        }
+    }
+    return counts;
+}
+
 function playwrightResults(run, status, cases, {annotation, useOutcome = false}) {
     const tests = cases.map(test => ({title: test.title, status: playwrightState(test, useOutcome)}));
-    const count = state => tests.filter(test => test.status === state).length;
     return {
         schema: 1, runner: 'playwright', run, status, browser: reportedBrowser(cases, annotation),
-        totalTests: tests.length, totalPassed: count('passed'),
-        totalFailed: count('failed') + count('timedOut') + count('interrupted'),
-        totalPending: count('pending'), totalSkipped: count('skipped'),
-        specs: [...new Set(cases.map(test => test.location.file))].sort(), tests
+        ...testCounts(tests), specs: [...new Set(cases.map(playwrightSpec))].sort(), tests
     };
 }
 
@@ -74,11 +102,21 @@ function validCounts({totalTests, totalPassed, totalFailed, totalPending, totalS
         && totalPassed + totalFailed + totalPending + totalSkipped === totalTests;
 }
 
+function matchesDetails(report) {
+    if (!Array.isArray(report.tests) || report.tests.length !== report.totalTests) return false;
+    if (report.runner === 'cypress') {
+        const sum = report.specs.reduce((total, spec) => total + spec.tests, 0);
+        if (sum !== report.totalTests) return false;
+    } else if (report.specs.length > report.totalTests) return false;
+    return Object.entries(testCounts(report.tests)).every(([key, count]) => report[key] === count);
+}
+
 function suitePassed(report, expectedSpecs, {allowSkipped = false, allowPending = false} = {}) {
     const success = report.runner === 'cypress' ? 'finished' : 'passed';
     return matchesSpecs(report, expectedSpecs) && validCounts(report) && report.totalTests > 0 &&
         ['cypress', 'playwright'].includes(report.runner) && report.status === success && !report.failures &&
-        report.totalFailed === 0 && (allowSkipped || !report.totalSkipped) && (allowPending || !report.totalPending);
+        report.totalFailed === 0 && (allowSkipped || !report.totalSkipped) && (allowPending || !report.totalPending) &&
+        matchesDetails(report);
 }
 
 module.exports = {cypressResults, playwrightResults, matchesSpecs, validCounts, suitePassed};

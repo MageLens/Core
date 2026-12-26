@@ -43,7 +43,7 @@ test('module diagnostics include only enabled, unresolved dependencies', () => {
     assert.deepEqual(pendingModules(), []);
 });
 
-function launch({broken, httpError} = {}) {
+function launch({broken, httpError, fixtures = projectFixtures} = {}) {
     const events = [];
     const context = new EventEmitter();
     context.addInitScript = script => assert.equal(script, disablePageTransitions);
@@ -52,6 +52,7 @@ function launch({broken, httpError} = {}) {
         goto(url) {
             events.push(url);
             if (broken) context.emit('weberror', {error: () => new Error('application crashed')});
+            if (new URL(url).hash) return null;
             return {ok: () => !httpError, status: () => 503};
         },
         waitForLoadState(state) { assert.equal(state, 'networkidle'); }
@@ -70,7 +71,7 @@ function launch({broken, httpError} = {}) {
     };
     const chromium = {launch: () => browser};
     const run = () => warmupPlaywright({
-        chromium, projectFixtures, baseURL: 'https://app.test/',
+        chromium, projectFixtures: fixtures, baseURL: 'https://app.test/',
         initialize(active) {
             assert.equal(active, context);
             events.push('initialized');
@@ -86,6 +87,13 @@ test('Playwright warms a fresh browser without a collector and reports the obser
     assert.deepEqual(await run(), {schema: 1, runner: 'playwright', status: 'passed', browser: {name: 'chrome', version: '1.2.3.4'}});
     assert.deepEqual(events, ['detached', 'initialized', 'https://app.test/', 'ready', 'https://app.test/one',
         'ready', 'https://app.test/two?q=1', 'ready', 'checked', 'closed']);
+});
+
+test('Playwright runs readiness checks after same-document hash navigation', async () => {
+    const {events, run} = launch({fixtures: {shop: {warmupPaths: ['/#/checkout']}}});
+    assert.equal((await run()).status, 'passed');
+    assert.deepEqual(events, ['detached', 'initialized', 'https://app.test/', 'ready',
+        'https://app.test/#/checkout', 'ready', 'checked', 'closed']);
 });
 
 test('HTTP and uncaught application errors fail warm-up and close the browser', async () => {

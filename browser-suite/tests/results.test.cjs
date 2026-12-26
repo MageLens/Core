@@ -63,7 +63,30 @@ for (const normalize of [cypress, playwright]) {
             assert.equal(suitePassed(report, expected, {allowSkipped: true}), state === 'skipped');
         }
     });
+
+    test(normalize.name + ' rejects missing or contradictory test details even with permissive options', () => {
+        const report = normalize();
+        const [first, second] = report.tests;
+        for (const tests of [undefined, [first], [first, null], [first, {...second, status: 'unknown'}],
+            normalize('failed').tests, normalize('pending').tests, normalize('skipped').tests]) {
+            assert.equal(suitePassed({...report, tests}, expected, allowBoth), false);
+        }
+        const underreported = {...normalize('failed'), totalTests: 1, totalFailed: 0};
+        assert.equal(suitePassed(underreported, expected, allowBoth), false);
+        const skipped = normalize('skipped');
+        assert.equal(suitePassed({...skipped, totalSkipped: 0, totalPending: 1}, expected, allowBoth), false);
+    });
 }
+
+test('spec counts must fit the number of reported tests', () => {
+    const report = cypress();
+    report.specs[0].tests = 2;
+    assert.equal(suitePassed(report, expected), false);
+    const extra = path.resolve('tests/extra.js');
+    const other = playwright();
+    other.specs.push(extra);
+    assert.equal(suitePassed(other, [...expected, extra]), false);
+});
 
 test('Cypress retains the leaf title and rejects empty specs and startup failures', () => {
     const report = cypress();
@@ -91,5 +114,32 @@ test('Playwright distinguishes last-attempt status from declared expectations an
         const mixed = playwrightResults('id', 'passed', [example(0, 'passed'), example(1, 'passed', 'expected', identity)],
             {annotation: 'browser'});
         assert.equal(mixed.browser, null);
+    }
+});
+
+test('Playwright attributes shared helper registrations to their enclosing file suites', () => {
+    const cases = expected.map((file, index) => {
+        const parent = {type: 'file', location: {file: path.resolve(file)}};
+        const location = {file: path.resolve('tests/helper.js')};
+        return {...example(index, 'passed'), location, parent: {type: 'describe', location, parent}};
+    });
+    const report = playwrightResults('id', 'passed', cases, {annotation: 'browser'});
+    assert.deepEqual(report.specs, expected.map(file => path.resolve(file)));
+    assert.equal(suitePassed(report, expected), true);
+});
+
+test('Playwright requires consistent browser evidence from every executed retry', () => {
+    const retried = example(0, 'passed', 'flaky');
+    const final = {status: 'passed', annotations: retried.annotations};
+    const report = (first, last = final) => playwrightResults('id', 'passed', [{...retried, results: [first, last]}],
+        {annotation: 'browser', useOutcome: true});
+    const initial = {status: 'failed', annotations: retried.annotations};
+    const consistent = report(initial);
+    assert.deepEqual(consistent.browser, browser);
+    assert.equal(suitePassed(consistent, expected.slice(0, 1)), true);
+    const other = example(0, 'failed', 'flaky', {...browser, version: 'other'}).annotations;
+    for (const annotations of [undefined, [], [{type: 'browser', description: '{'}], other, [...retried.annotations, ...other]]) {
+        assert.equal(report({status: 'failed', annotations}).browser, null);
+        assert.equal(report(initial, {status: 'passed', annotations}).browser, null);
     }
 });

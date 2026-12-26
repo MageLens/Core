@@ -60,7 +60,8 @@ async function warmupPlaywright({chromium, baseURL, projectFixtures, initialize,
         const finish = await initialize?.(context);
         for (const path of paths) {
             const response = await page.goto(new URL(path, baseURL).href, {timeout});
-            if (!response?.ok()) throw new Error(`Warm-up ${path} HTTP ${response?.status()}`);
+            // Same-document navigation (for example, a hash route) has no HTTP response.
+            if (response !== null && !response.ok()) throw new Error(`Warm-up ${path} HTTP ${response.status()}`);
             await page.waitForLoadState('networkidle', {timeout});
             if (errors.length) break;
             await onReady?.(page);
