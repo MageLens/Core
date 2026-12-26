@@ -1,0 +1,98 @@
+// Copyright (c)  MageLens
+// SPDX-License-Identifier: Elastic-2.0
+// License: see LICENSE in the repository root.
+
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const {EventEmitter} = require('node:events');
+const {warmupPaths, cypressWarmupOptions, warmupPlaywright} = require('@magelens/core/browser-suite/v1');
+const {disablePageTransitions, pendingModules} = require('@magelens/core/browser-suite/v1/browser');
+
+const projectFixtures = {first: {warmupPaths: ['/one', '/', '/two?q=1']}, second: {warmupPaths: ['/one']}};
+test('paths stay on the application origin and run once in fixture order', () => {
+    assert.deepEqual(warmupPaths({}), ['/']);
+    assert.deepEqual(warmupPaths(projectFixtures), ['/', '/one', '/two?q=1']);
+    for (const value of [null, '/one', [null], [42], ['https://other.test'], ['//other.test'], ['/\\other.test'],
+        ['relative'], ['/a b'], ['/a\n'], ['/\t/other.test'], ['/\0']]) {
+        assert.throws(() => warmupPaths({fixture: {warmupPaths: value}}), /warmupPaths/);
+    }
+});
+
+test('Cypress uses separate support with no coverage token and no retries', () => {
+    const {config, expose} = cypressWarmupOptions({projectFixtures, specPattern: ['warm.cy.js'], supportFile: 'warm.js'});
+    assert.equal(expose.warmup, true);
+    assert.equal(expose.coverageRun, null);
+    assert.deepEqual(expose.warmupPaths, ['/', '/one', '/two?q=1']);
+    assert.equal(config.supportFile, 'warm.js');
+    assert.equal(config.retries, 0);
+    assert.throws(() => cypressWarmupOptions({projectFixtures}), /dedicated/);
+});
+
+test('transition override runs in the document realm without replacing adopted sheets', () => {
+    const document = {adoptedStyleSheets: ['existing']};
+    class CSSStyleSheet { replaceSync(rule) { this.rule = rule; } }
+    disablePageTransitions({document, CSSStyleSheet});
+    assert.equal(document.adoptedStyleSheets[0], 'existing');
+    assert.equal(document.adoptedStyleSheets[1].rule, '@view-transition { navigation: none; }');
+});
+
+test('module diagnostics include only enabled, unresolved dependencies', () => {
+    const registry = {ready: {enabled: true, defined: true}, unused: {}, loading: {enabled: true, map: {url: '/data'}}};
+    assert.deepEqual(pendingModules({requirejs: {s: {contexts: {main: {registry}}}}}),
+        [{context: 'main', id: 'loading', url: '/data', error: undefined}]);
+    assert.deepEqual(pendingModules(), []);
+});
+
+function launch({broken, httpError} = {}) {
+    const events = [];
+    const context = new EventEmitter();
+    context.addInitScript = script => assert.equal(script, disablePageTransitions);
+    const page = {
+        context: () => context,
+        goto(url) {
+            events.push(url);
+            if (broken) context.emit('weberror', {error: () => new Error('application crashed')});
+            return {ok: () => !httpError, status: () => 503};
+        },
+        waitForLoadState(state) { assert.equal(state, 'networkidle'); }
+    };
+    const browser = {
+        browserType: () => ({name: () => 'chromium'}),
+        newBrowserCDPSession: () => ({
+            send: command => { assert.equal(command, 'Browser.getVersion'); return {product: 'Chrome/1.2.3.4'}; },
+            detach() { events.push('detached'); }
+        }),
+        newPage(options) {
+            assert.deepEqual(options, {ignoreHTTPSErrors: true});
+            return page;
+        },
+        close() { events.push('closed'); }
+    };
+    const chromium = {launch: () => browser};
+    const run = () => warmupPlaywright({
+        chromium, projectFixtures, baseURL: 'https://app.test/',
+        initialize(active) {
+            assert.equal(active, context);
+            events.push('initialized');
+            return () => events.push('checked');
+        },
+        onReady(current) { assert.equal(current, page); events.push('ready'); }
+    });
+    return {events, run};
+}
+
+test('Playwright warms a fresh browser without a collector and reports the observed product', async () => {
+    const {events, run} = launch();
+    assert.deepEqual(await run(), {schema: 1, runner: 'playwright', status: 'passed', browser: {name: 'chrome', version: '1.2.3.4'}});
+    assert.deepEqual(events, ['detached', 'initialized', 'https://app.test/', 'ready', 'https://app.test/one',
+        'ready', 'https://app.test/two?q=1', 'ready', 'checked', 'closed']);
+});
+
+test('HTTP and uncaught application errors fail warm-up and close the browser', async () => {
+    for (const [options, error] of [[{broken: true}, /application crashed/], [{httpError: true}, /HTTP 503/]]) {
+        const {events, run} = launch(options);
+        await assert.rejects(run(), error);
+        assert.equal(events.at(-1), 'closed');
+        assert.equal(events.includes('ready'), false);
+    }
+});
