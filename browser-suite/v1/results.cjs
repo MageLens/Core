@@ -61,7 +61,7 @@ function playwrightSpec(test) {
     return test.location.file;
 }
 
-function testCounts(tests) {
+function testCounts(tests, failedTests) {
     const counts = {totalTests: tests.length, totalPassed: 0, totalFailed: 0, totalPending: 0, totalSkipped: 0};
     for (const test of tests) {
         switch (test?.status) {
@@ -70,7 +70,10 @@ function testCounts(tests) {
             case 'skipped': counts.totalSkipped++; break;
             case 'failed':
             case 'timedOut':
-            case 'interrupted': counts.totalFailed++; break;
+            case 'interrupted':
+                counts.totalFailed++;
+                failedTests?.push(test.title);
+                break;
         }
     }
     return counts;
@@ -102,21 +105,36 @@ function validCounts({totalTests, totalPassed, totalFailed, totalPending, totalS
         && totalPassed + totalFailed + totalPending + totalSkipped === totalTests;
 }
 
-function matchesDetails(report) {
-    if (!Array.isArray(report.tests) || report.tests.length !== report.totalTests) return false;
-    if (report.runner === 'cypress') {
-        const sum = report.specs.reduce((total, spec) => total + spec.tests, 0);
-        if (sum !== report.totalTests) return false;
-    } else if (report.specs.length > report.totalTests) return false;
-    return Object.entries(testCounts(report.tests)).every(([key, count]) => report[key] === count);
+function resultError(report, options, failedTests) {
+    if (!validCounts(report)) return 'Invalid test result counts';
+    if ('expectedSpecs' in options) {
+        const name = report.runner === 'cypress' ? 'Cypress' : report.runner === 'playwright' ? 'Playwright' : null;
+        if (!name || report.schema !== 1) return 'Unsupported browser results';
+        if (!matchesSpecs(report, options.expectedSpecs)) return `The full ${name} suite did not run`;
+        const inconsistent = report.runner === 'cypress'
+            ? report.specs.reduce((sum, spec) => sum + spec.tests, 0) !== report.totalTests
+            : report.specs.length > report.totalTests;
+        if (inconsistent) return `The ${name} spec counts do not match the test results`;
+    } else if (!options.requireDetails && report.tests === undefined) return;
+    if (!Array.isArray(report.tests) || report.tests.length !== report.totalTests) return 'Invalid test result details';
+    const counts = testCounts(report.tests, failedTests);
+    if (!validCounts(counts)) return 'Invalid test result status';
+    if (Object.keys(counts).some(key => report[key] !== counts[key])) return 'Individual test outcomes do not match result counts';
+}
+
+// A failed test can still supply a complete, internally consistent report.
+function testOutcome(report, options = {}) {
+    const failedTests = [];
+    const error = resultError(report, options, failedTests);
+    if (error) throw new Error(error);
+    const failed = report.totalFailed > 0 || report.failures > 0 || ![undefined, 'passed', 'finished'].includes(report.status);
+    return {status: failed ? 'failed' : 'passed', passed: report.totalPassed, failed: report.totalFailed, failedTests};
 }
 
 function suitePassed(report, expectedSpecs, {allowSkipped = false, allowPending = false} = {}) {
     const success = report.runner === 'cypress' ? 'finished' : 'passed';
-    return matchesSpecs(report, expectedSpecs) && validCounts(report) && report.totalTests > 0 &&
-        ['cypress', 'playwright'].includes(report.runner) && report.status === success && !report.failures &&
-        report.totalFailed === 0 && (allowSkipped || !report.totalSkipped) && (allowPending || !report.totalPending) &&
-        matchesDetails(report);
+    return !resultError(report, {expectedSpecs}) && report.totalTests > 0 && report.status === success && !report.failures &&
+        report.totalFailed === 0 && (allowSkipped || !report.totalSkipped) && (allowPending || !report.totalPending);
 }
 
-module.exports = {cypressResults, playwrightResults, matchesSpecs, validCounts, suitePassed};
+module.exports = {cypressResults, playwrightResults, matchesSpecs, validCounts, testOutcome, suitePassed};
