@@ -157,11 +157,20 @@ function mergeManifest(string $manifest, string $deploymentId, array $scope, arr
     return $result['coverage'];
 }
 
+/** Sparse hits indexed by attempt, with a single shared native line map. */
+final class AttemptCoverage extends \ArrayObject
+{
+    public function __construct(array $hits, public readonly array $inventory)
+    {
+        parent::__construct($hits);
+    }
+}
+
 /**
  * Read a drained run. The adapter can consume request metadata without retaining
  * platform payloads for the entire suite.
  *
- * @return array{merged: array, byAttempt: array, paths: array}
+ * @return array{merged: array, byAttempt: AttemptCoverage, paths: array}
  */
 function mergeRecords(string $directory, string $run, array $state, string $deploymentId,
     ?callable $onRecord = null): array
@@ -210,14 +219,5 @@ function mergeRecords(string $directory, string $run, array $state, string $depl
     if ($manifest !== null) {
         $merged = mergeManifest($manifest, $deploymentId, $scope, $paths);
     }
-    // php-code-coverage only discovers entirely unvisited files. Restore the
-    // executable inventory for each file an attempt touched, without sharing hits.
-    foreach ($byAttempt as $owner => $files) {
-        foreach ($files as $file => $hits) {
-            if (count($hits) < count($merged[$file])) {
-                $byAttempt[$owner][$file] = array_replace(array_fill_keys(array_keys($merged[$file]), -1), $hits);
-            }
-        }
-    }
-    return ['merged' => $merged, 'byAttempt' => $byAttempt, 'paths' => $paths];
+    return ['merged' => $merged, 'byAttempt' => new AttemptCoverage($byAttempt, $merged), 'paths' => $paths];
 }

@@ -62,6 +62,10 @@ $attribution = Php\reportDataByTest($state['scope'], $records['byAttempt'], $run
 
 The optional fifth argument to `mergeRecords` receives each record's name, metadata and the map of record names to loader paths. Use it for adapter-specific checks and summaries. The returned `paths` map also supports native manifest bootstrap after full discovery. Only publish a manifest when all scoped files have been discovered and their fingerprints match. Discovery accepts only explicit full exports. A native fallback marks the manifest invalid and fails the merge, even if PCOV could not open the manifest.
 
-Both report functions take optional original and runtime root paths, defaulting to `/source` and `/var/www/html`. The original hashes use `src/<relative-path>` keys. Runtime files can contain instrumentation. Core verifies the originals, includes unvisited files and removes markup and non-executable lines after range expansion. For each file hit by an attempt, `byAttempt` includes the executable inventory with PCOV values `1` for hits and `-1` for misses. Read test indexes from `lineCoverage()` and resolve them through `testIds()`.
+Both report functions take optional original and runtime root paths, defaulting to `/source` and `/var/www/html`. The original hashes use `src/<relative-path>` keys. Runtime files can contain instrumentation. Core verifies the originals, includes unvisited files and removes markup and non-executable lines after range expansion.
+
+Pass `byAttempt` directly to `reportDataByTest`. It is an `AttemptCoverage` object that supports indexing, iteration and `count()`. Each attempt stores only executed lines. The object shares the merged native inventory across attempts, including manifest files with no hits. The reporter initializes those lines once without assigning them to a test. Read test indexes from `lineCoverage()` and resolve them through `testIds()`.
+
+The reporter also accepts plain arrays of per-test PCOV maps. These must supply the executable lines themselves. Converting `byAttempt` to an array or JSON drops its shared inventory.
 
 Run `npm run test:php` from the repository root with Docker to exercise real PCOV exports, manifest hits, source checks, Clover and per-test coverage.

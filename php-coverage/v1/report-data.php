@@ -45,7 +45,7 @@ function reportData(array $scope, array $merged, array $sourceHashes, string $te
  * The same report with the hits of each test kept apart: lineCoverage() lists the tests that
  * executed each line, and executable ranges are expanded exactly as in the aggregate report.
  */
-function reportDataByTest(array $scope, array $byTest, array $sourceHashes,
+function reportDataByTest(array $scope, array|AttemptCoverage $byTest, array $sourceHashes,
     string $sourceRoot = '/source', string $runtimeRoot = '/var/www/html'): CodeCoverage
 {
     $filter = new Filter;
@@ -69,7 +69,7 @@ function reportDataByTest(array $scope, array $byTest, array $sourceHashes,
     }
     $coverage = new CodeCoverage((new Selector)->forLineCoverage($filter), $filter);
     $coverage->includeUncoveredFiles();
-    foreach ($byTest as $testId => $merged) {
+    $mapLines = static function (array $merged) use ($originals): RawCodeCoverageData {
         $raw = [];
         foreach ($merged as $runtimeFile => $lines) {
             if (!isset($originals[$runtimeFile])) {
@@ -77,7 +77,15 @@ function reportDataByTest(array $scope, array $byTest, array $sourceHashes,
             }
             $raw[$originals[$runtimeFile]] = $lines;
         }
-        $coverage->append(RawCodeCoverageData::fromLineCoverage($raw), (string) $testId);
+        return RawCodeCoverageData::fromLineCoverage($raw);
+    };
+    if ($byTest instanceof AttemptCoverage) {
+        // Initialize executable lines once, including manifest files with no hits.
+        // append=false applies the same filters without registering a test or any hits.
+        $coverage->append($mapLines($byTest->inventory), 'inventory', append: false);
+    }
+    foreach ($byTest as $testId => $merged) {
+        $coverage->append($mapLines($merged), (string) $testId);
     }
     // php-code-coverage expands executable ranges, including T_INLINE_HTML.
     // Filter after expansion and discovery, so neither can reintroduce markup.

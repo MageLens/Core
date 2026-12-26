@@ -11,6 +11,8 @@ test_php() {
     docker build --iidfile "$image" "$@" -f tests/Dockerfile .
     docker run --rm --network none -v "$PWD/tests:/php-coverage/tests:ro" \
         -v "$PWD/../shared-coverage/assets:/shared-coverage/assets:ro" "$(cat "$image")"
+    docker run --rm --network none -v "$PWD/tests:/php-coverage/tests:ro" "$(cat "$image")" \
+        php -d memory_limit=128M -d pcov.directory=/tmp -d pcov.exclude= /php-coverage/tests/attribution.php
 }
 
 test_php

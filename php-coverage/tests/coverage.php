@@ -166,8 +166,8 @@ $tests = Php\reportDataByTest($scope, $result['byAttempt'], $hashes, $original, 
 $owners = static fn(int $line) => array_values(array_intersect_key($tests->testIds(), $tests->lineCoverage()["$original/mixed.phtml"][$line]));
 check($owners(3) === [$attempt] && $owners(5) === ['unattributed'], 'Mixed test owners');
 check($owners(9) === [$attempt, 'unattributed'], 'Lost a shared line');
-check($result['byAttempt'][$attempt][$mixed][5] === -1 && $result['byAttempt']['unattributed'][$mixed][3] === -1,
-    'An attempt inherited another attempt’s hit');
+check(!isset($result['byAttempt'][$attempt][$mixed][5]) && !isset($result['byAttempt']['unattributed'][$mixed][3]),
+    'Attempt maps should contain only their own hits');
 
 $metadata = json_decode(file_get_contents("$raw/first.json"), true);
 foreach (['run' => $attempt, 'pcov' => '0.0', 'attempt' => 'bad', 'phpCoverageVersion' => 2] as $key => $value) {
@@ -247,7 +247,7 @@ $hits = Php\mergeRecords($raw, $run, $reuse, $deployment);
 rejects(fn() => Php\mergeRecords($raw, $run, ['manifest' => null] + $reuse, $deployment), 'Expected full discovery');
 rejects(fn() => Php\mergeRecords($raw, $run, ['scope' => $scope] + $reuse, $deployment), 'manifest does not match');
 check($hits['merged'][$mixed][5] === -1 && $hits['byAttempt'][$attempt][$mixed][3] === 1, 'Manifest lost zero or hit lines');
-check($hits['byAttempt'][$attempt][$mixed][5] === -1, 'Lost the missed branch in a hit-only export');
+check(!isset($hits['byAttempt'][$attempt][$mixed][5]), 'A missed branch was copied into a hit-only export');
 checkPartialCoverage($reuse['scope'], $hits, $hashes, $original, $runtime);
 unlink("$raw/first.json");
 rejects(fn() => Php\mergeRecords($raw, $run, $reuse, $deployment), 'Missing PHP request metadata');
