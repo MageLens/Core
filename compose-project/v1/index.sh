@@ -122,8 +122,9 @@ core_check_compose_command() {
     esac
 }
 
-_core_check_compose_containers() {
-    local checkout=$1 containers service directory
+core_verify_compose_containers() {
+    local checkout containers service directory
+    checkout=$(cd -- "$1" && pwd -P) || return 1
     # Standalone containers can inherit the project and service labels.
     containers=$(docker ps -a --filter label=com.docker.compose.config-hash \
         --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME" \
@@ -148,7 +149,7 @@ core_compose_volume() {
 core_verify_compose_checkout() {
     local root=$1 key=$2 label=$3 command=${4:-} checkout volume owner
     checkout=$(cd -- "$root" && pwd -P) || return 1
-    _core_check_compose_containers "$checkout" || return 1
+    core_verify_compose_containers "$checkout" || return 1
 
     # A volume survives 'down' and can outlive every container in the project.
     volume=$(core_compose_volume "$key") || return 1

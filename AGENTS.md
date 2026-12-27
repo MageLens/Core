@@ -14,7 +14,13 @@ Core must work without knowing which projects use it. Never name consumers or br
 
 ## Move shared code completely
 
+When moving code from a downstream repository into Core, prepare both sides in the same change. The Core addition and the downstream deletion and replacement calls must be available for review together. Never defer removal to a follow-up.
+
 A migration is complete when Core owns the only implementation. Remove the old code, tracked copies, generators that reproduce it and local fallbacks from every migrating repository. Keep only the dependency pin, verified loading, configuration and calls to the public API. Compatibility aliases must delegate to the same implementation.
+
+Link the pull requests in both directions. In the PR descriptions, map each removed file or function to its new Core entry point and show where the downstream code calls it. Explain what stays local and why. Include the verification results for both sides.
+
+Keep the PRs in draft while either side is missing. Do not ship the Core extraction alone. Verify the pinned package in each migrating repository and check for retained copies before marking the migration complete.
 
 ## Version tags
 

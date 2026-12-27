@@ -199,3 +199,18 @@ test('a Docker volume error blocks dispatch at every step', t => {
     }
     assert.equal(f.run(volumeScript, ['up'], {EXISTING: '', OWNER: f.cwd, FAIL: ''}).stdout, 'up demo');
 });
+
+test('projects without a database check container ownership without touching volumes', t => {
+    const first = workspace(t), second = workspace(t);
+    const script = `
+docker() {
+    echo "$1" >> calls
+    [[ "$1" == ps ]] || return 1
+    printf 'app\\t%s\\n' "$OWNER"
+}
+core_verify_compose_containers "$PWD"`;
+    const env = {OWNER: first.cwd, COMPOSE_PROJECT_NAME: 'same'};
+    assert.equal(first.run(script, [], env).status, 0);
+    assert.match(second.run(script, [], env).stderr, /another checkout/);
+    for (const checkout of [first, second]) assert.equal(checkout.read('calls'), 'ps\n');
+});

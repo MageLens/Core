@@ -16,6 +16,7 @@ Use Bash 3.2 or newer. Resolve the installed entry point with `require.resolve('
 | `core_resolve_compose_project FILE PIN DEFAULT [REQUESTED]` | Selects and exports `COMPOSE_PROJECT_NAME` with the same precedence, without prompting or writing. Refuses a name that conflicts with the pin. |
 | `core_save_compose_project FILE PIN` | Saves the resolved project and records its name. Call under the installation lock before creating volumes. |
 | `core_check_compose_command RESOLVE VERIFY [ARG...]` | Reads global Compose options and calls `RESOLVE REQUESTED` with the project override or an empty string. Calls `VERIFY COMMAND` before commands other than `config` and `version`. Dispatch the original arguments only on success. |
+| `core_verify_compose_containers ROOT` | Checks running and stopped containers against the physical checkout path for projects without persistent database storage. |
 | `core_verify_compose_checkout ROOT KEY LABEL [COMMAND]` | Checks running and stopped Compose containers against the physical checkout path, then checks the database volume owner. Omit COMMAND for a read-only installation preflight. |
 | `core_compose_volume KEY` | Prints the exact existing volume name for the resolved project and volume key, or nothing if absent. |
 
