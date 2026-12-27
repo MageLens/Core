@@ -11,6 +11,7 @@ MageLens Core provides platform-independent tools for browser testing and covera
 - [Browser runner](browser-runner/README.md) installs pinned Chrome, builds Cypress and verifies both browser runners.
 - [Browser suite](browser-suite/README.md) warms pages outside coverage collection and checks Cypress and Playwright results.
 - [Compose project](compose-project/README.md) validates domains, saves project names and checks container and database volume ownership before running Compose.
+- [Coverage command](coverage-command/README.md) validates installation profiles and options, locks workflows and compares selected specs with browser results.
 - [Environment adapter](environment-adapter/README.md) lets host commands run in development containers.
 - [Istanbul coverage](istanbul-coverage/README.md) validates and merges browser counters with the zero-hit file inventory.
 - [PHP coverage](php-coverage/README.md) pins PCOV and php-code-coverage, coordinates collection and maps verified lines to original sources and test attempts.

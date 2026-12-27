@@ -1,0 +1,144 @@
+// Copyright (c)  MageLens
+// SPDX-License-Identifier: Elastic-2.0
+// License: see LICENSE in the repository root.
+
+const fs = require('node:fs');
+const path = require('node:path');
+const {sync: matchSpecs} = require('globby');
+const {testOutcome} = require('../../browser-suite/v1/index.cjs');
+const {readConfig, validateConfig, vendorRoots, specPatterns, checkPattern, checkRunner} = require('./config.cjs');
+
+class NoSpecsError extends Error {
+    constructor(runner, searched) {
+        const name = runner === 'cypress' ? 'Cypress' : 'Playwright';
+        super('No ' + name + ' tests available. Searched: ' + searched.join(', '));
+        this.exitCode = 3;
+    }
+}
+
+function checkPath(file) {
+    if (typeof file !== 'string' || file.startsWith('.runtime/') || /[\\:\x00-\x1f]/.test(file) || !/\.[cm]?[jt]sx?$/.test(file)
+        || file.split('/').some(part => !part || part === '.' || part === '..' || part === 'node_modules')) {
+        throw new Error('Invalid browser spec path: ' + file);
+    }
+}
+
+function checkedFile(root, file) {
+    const relative = path.relative(root, path.resolve(root, file)).split(path.sep).join('/');
+    checkPath(relative);
+    const absolute = path.join(root, relative);
+    if (fs.realpathSync(absolute) !== absolute || !fs.statSync(absolute).isFile()) {
+        throw new Error('Symlinked or invalid browser spec: ' + file);
+    }
+    return relative;
+}
+
+// An adapter can supply runner configuration. Explicit tests in coverage config
+// replace both the configured patterns and the combined checkout defaults.
+function discoverSpecs(runner, {root = process.cwd(), config = {}, defaults, patterns, exclude = []} = {}) {
+    const base = fs.realpathSync(root);
+    let selected = specPatterns(runner, {config, defaults});
+    if (patterns !== undefined && !config.tests?.[runner]) {
+        selected = [].concat(patterns).map(pattern => {
+            if (typeof pattern !== 'string') throw new Error('Expected a test pattern');
+            const negative = pattern.startsWith('!');
+            const glob = negative ? pattern.slice(1) : pattern;
+            const relative = glob.startsWith(base + path.sep) ? glob.slice(base.length + 1) : glob;
+            checkPattern(relative);
+            return negative ? '!' + relative : relative;
+        });
+    }
+    const ignore = [].concat(exclude);
+    ignore.forEach(checkPattern);
+    ignore.push('**/node_modules/**', '.runtime/**');
+    const files = matchSpecs(selected, {cwd: base, ignore, dot: runner === 'playwright',
+        expandDirectories: false, followSymbolicLinks: false, onlyFiles: false});
+    const specs = [...new Set(files.map(file => checkedFile(base, file)))].sort();
+    if (!specs.length) throw new NoSpecsError(runner, selected);
+    return {schema: 1, runner, specs};
+}
+
+// Use the runner's file matcher without evaluating tests before fixtures exist.
+async function playwrightSelection({root = process.cwd(), configFile = 'playwright.config.cjs', load = require} = {}) {
+    const base = fs.realpathSync(root);
+    const {configLoader, config: {defaultGrep}} = load('playwright/lib/common');
+    const {projectUtils} = load('playwright/lib/runner');
+    const config = await configLoader.loadConfigFromFile(path.resolve(base, configFile));
+    const cache = new Map(), files = new Set(), required = new Set();
+    for (const project of config.projects) {
+        const {grep, grepInvert} = project.project;
+        for (const file of await projectUtils.collectFilesForProject(project, cache)) {
+            const spec = checkedFile(base, file);
+            files.add(spec);
+            if (grep === defaultGrep && !grepInvert) required.add(spec);
+        }
+    }
+    if (!files.size) throw new NoSpecsError('playwright', [configFile]);
+    const specs = [...files].sort();
+    const selection = {schema: 1, runner: 'playwright', specs};
+    if (required.size !== files.size) selection.grepSpecs = specs.filter(file => !required.has(file));
+    return selection;
+}
+
+function checkSelection(selection, runner) {
+    checkRunner(runner);
+    if (selection?.schema !== 1 || selection.runner !== runner || !Array.isArray(selection.specs)
+        || !selection.specs.length || new Set(selection.specs).size !== selection.specs.length) {
+        throw new Error('Invalid browser spec selection');
+    }
+    selection.specs.forEach(checkPath);
+    const {grepSpecs} = selection;
+    if (grepSpecs !== undefined && (runner !== 'playwright' || !Array.isArray(grepSpecs)
+        || new Set(grepSpecs).size !== grepSpecs.length || grepSpecs.some(file => !selection.specs.includes(file)))) {
+        throw new Error('Invalid Playwright grep selection');
+    }
+    return selection;
+}
+
+function readSelection(file, runner) {
+    if (!fs.lstatSync(file).isFile()) throw new Error('Expected a regular spec selection file');
+    return checkSelection(JSON.parse(fs.readFileSync(file, 'utf8')), runner);
+}
+
+function writeSelection(file, selection) {
+    checkSelection(selection, selection.runner);
+    fs.writeFileSync(file, JSON.stringify(selection), {flag: 'wx'});
+}
+
+// The command owns the process exit code. Keep library discovery side-effect free.
+async function discoverForCommand(file, discover) {
+    try {
+        writeSelection(file, await discover());
+    } catch (error) {
+        if (!(error instanceof NoSpecsError)) throw error;
+        console.log(error.message);
+        process.exitCode = error.exitCode;
+    }
+}
+
+function selectionOutcome(selection, report, {root = process.cwd(), run, plan} = {}) {
+    checkSelection(selection, report.runner);
+    if (run !== undefined && report.run !== run) throw new Error('Unexpected browser run');
+    const {runner, specs, grepSpecs} = selection;
+    root = path.resolve(root);
+    let expected = specs;
+    if (grepSpecs !== undefined) {
+        // Only files selected exclusively by filtered projects may drop out.
+        checkSelection(plan, runner);
+        const discovered = new Set(specs), planned = new Set(plan.specs), filtered = new Set(grepSpecs);
+        if (!run || plan.run !== run || plan.specs.some(file => !discovered.has(file))) throw new Error('Invalid Playwright plan');
+        for (const file of specs) {
+            if (planned.has(file)) continue;
+            if (!filtered.has(file)) throw new Error('Missing unfiltered Playwright spec: ' + file);
+            checkedFile(root, file);
+        }
+        expected = plan.specs;
+    }
+    const absolute = file => typeof file === 'string' ? path.resolve(root, file) : file;
+    const executed = report.specs?.map(spec => runner === 'cypress'
+        ? {...spec, path: absolute(spec?.path)} : absolute(spec));
+    return testOutcome({...report, specs: executed}, {expectedSpecs: expected.map(absolute)});
+}
+
+module.exports = {readConfig, validateConfig, vendorRoots, specPatterns, discoverSpecs, playwrightSelection,
+    NoSpecsError, readSelection, writeSelection, discoverForCommand, selectionOutcome};

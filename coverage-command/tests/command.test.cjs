@@ -1,0 +1,173 @@
+// Copyright (c)  MageLens
+// SPDX-License-Identifier: Elastic-2.0
+// License: see LICENSE in the repository root.
+
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const {spawnSync} = require('node:child_process');
+
+const entry = require.resolve('@magelens/core/coverage-command/v1/command.sh');
+const api = require.resolve('@magelens/core/coverage-command/v1');
+const command = 'core_coverage_command profile lock check discover execute "$@"';
+
+function workspace(t) {
+    const cwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'coverage command-')));
+    t.after(() => fs.rmSync(cwd, {force: true, recursive: true}));
+    fs.copyFileSync(entry, path.join(cwd, 'command.sh'));
+    const read = file => fs.readFileSync(path.join(cwd, file), 'utf8');
+    const write = (file, value) => fs.writeFileSync(path.join(cwd, file), value);
+    const exists = file => fs.existsSync(path.join(cwd, file));
+    function run(script, args = [], env = {}) {
+        return spawnSync('/bin/bash', ['-euo', 'pipefail', '-c', 'source ./command.sh\n' + script, 'test', ...args],
+            {cwd, encoding: 'utf8', env: {PATH: process.env.PATH, ...env}});
+    }
+    function save(kind = 'application', runner = 'cypress', session = 'managed') {
+        const result = run('core_save_profile profile "$@" "$PWD"', [kind, runner, session]);
+        assert.equal(result.status, 0, result.stderr);
+    }
+    return {cwd, run, read, write, exists, save};
+}
+
+test('standalone help, unknown options and conflicts need no installation or host commands', t => {
+    const f = workspace(t);
+    const env = {PATH: f.cwd};
+    for (const flag of ['--help', '-h']) {
+        const result = f.run(command, [flag], env);
+        assert.equal(result.status, 0, result.stderr);
+        assert.match(result.stdout, /--runner=cypress\|playwright/);
+        assert.match(result.stdout, /--measure +Also record stage durations/);
+    }
+    for (const args of [['--demo'], ['--playwright'], ['profile'], ['--runner=other'], ['--measure'],
+        ['--runner=cypress', '--runner=playwright']]) {
+        const result = f.run(command, args, env);
+        assert.equal(result.status, 1);
+        assert.match(result.stderr, /Unknown option|requires --include-machine-report|Choose one/);
+    }
+    env.CORE_COVERAGE_FLAGS = 'start';
+    assert.doesNotMatch(f.run(command, ['--help'], env).stdout, /--restart-php/);
+    assert.match(f.run(command, ['--restart-php'], env).stderr, /Unsupported/);
+    assert.match(f.run(command, [], env).stderr, /Reinstall/);
+    assert.deepEqual(fs.readdirSync(f.cwd), ['command.sh']);
+});
+
+test('only installation selects or changes the runner and target', t => {
+    const f = workspace(t);
+    const install = 'core_install_options "$@"\ncore_save_profile profile "$CORE_KIND" "$CORE_RUNNER" managed "$PWD"';
+    assert.equal(f.run(install, ['--demo', '--playwright']).status, 0);
+    const original = f.read('profile');
+    for (const args of [['--demo', '--application'], ['--cypress', '--playwright'], ['--runner=cypress']]) {
+        assert.equal(f.run(install, args).status, 1);
+    }
+    assert.equal(f.run('core_save_profile profile demo cypress external "$PWD"').status, 1);
+    assert.equal(f.read('profile'), original);
+    assert.match(f.run(command, [], {CORE_EXPECTED_KIND: 'application'}).stderr, /conflicts/);
+    assert.match(f.run(command, [], {CORE_EXPECTED_TARGET: '/other'}).stderr, /conflicts/);
+    assert.match(f.run(command, ['--runner=cypress'], {PATH: f.cwd}).stderr, /not installed/);
+    assert.equal(f.exists('lock'), false);
+    assert.equal(f.run(install).status, 0);
+    assert.equal(f.read('profile'), '1 application cypress managed\n' + f.cwd + '\n');
+    assert.match(f.run(command, ['--runner=playwright']).stderr, /not installed/);
+});
+
+test('rejects legacy, malformed, missing and redirected targets before preflight', t => {
+    const f = workspace(t);
+    fs.symlinkSync(f.cwd, path.join(f.cwd, 'link'));
+    for (const header of ['demo cypress', '2 application cypress managed', '1 demo other managed', '1 demo cy\0press managed',
+        '1 demo cypress external', '1 application cypress managed trailing']) {
+        f.write('profile', header + '\n' + f.cwd + '\n');
+        assert.match(f.run(command).stderr, /invalid installation profile/);
+    }
+    for (const target of ['.', f.cwd + '/missing', f.cwd + '/link', f.cwd + '\nother']) {
+        f.write('profile', '1 application playwright managed\n' + target + '\n');
+        assert.match(f.run(command).stderr, /invalid installation profile/);
+    }
+});
+
+const hooks = `
+check() { [[ -d lock ]] && echo check >> calls; }
+discover() { echo discover >> calls; }
+execute() { echo "$CORE_KIND $CORE_RUNNER $1" >> calls; }
+`;
+
+test('lock spans discovery and execution, rejects contenders and survives callback cleanup traps', t => {
+    const f = workspace(t);
+    f.save('demo', 'playwright');
+    const result = f.run(hooks + `
+execute() {
+    trap 'echo cleaned >> calls' EXIT
+    if core_with_workflow_lock lock true; then return 42; fi
+    [[ -d lock ]] || return 43
+    echo "$CORE_KIND $CORE_RUNNER $1 $CORE_START $CORE_REFRESH_CACHE $CORE_REFRESH_ASSETS $CORE_RESTART_PHP $CORE_UPDATE_README $CORE_INCLUDE_MACHINE_REPORT $CORE_MEASURE" >> calls
+    return 17
+}
+` + command, ['--runner=playwright', '--start', '--refresh-cache', '--refresh-assets', '--restart-php',
+        '--update-readme', '--measure', '--include-machine-report']);
+    assert.equal(result.status, 17, result.stderr);
+    assert.equal(f.read('calls'), 'check\ndiscover\ndemo playwright managed 1 1 1 1 1 1 1\ncleaned\n');
+    assert.equal(f.exists('lock'), false);
+    fs.mkdirSync(path.join(f.cwd, 'lock'));
+    assert.equal(f.run(hooks + command).status, 1);
+    assert.equal(f.exists('lock'), true);
+});
+
+test('only an explicitly external application skips discovery', t => {
+    const f = workspace(t);
+    f.save('application', 'cypress', 'external');
+    assert.equal(f.run(hooks + command).status, 0);
+    assert.equal(f.read('calls'), 'check\napplication cypress external\n');
+});
+
+test('Docker and storage checks fail before discovery and release the lock', t => {
+    const f = workspace(t);
+    f.save();
+    const script = hooks + `
+docker() {
+    case "$*" in
+        info) [[ "$VERSION" != unavailable ]] ;;
+        'compose version --short') echo "$VERSION" ;;
+        *) return 1 ;;
+    esac
+}
+check() { core_check_record_storage "$STORAGE" && core_docker_preflight; }
+` + command;
+    for (const [VERSION, STORAGE] of [['unavailable', ''], ['invalid', 'raw'], ['2.24.3', 'compressed'], ['2.25.0', 'other']]) {
+        assert.equal(f.run(script, [], {VERSION, STORAGE}).status, 1);
+        assert.equal(f.exists('calls'), false);
+        assert.equal(f.exists('lock'), false);
+    }
+    assert.equal(f.run(script, [], {VERSION: 'v2.24.4-desktop', STORAGE: 'raw'}).status, 0);
+    assert.equal(f.read('calls'), 'discover\napplication cypress managed\n');
+});
+
+for (const runner of ['cypress', 'playwright']) {
+    test(runner + ' exits 3 before mutation, then runs the same command with a single saved selection', t => {
+        const f = workspace(t);
+        f.save('application', runner);
+        f.write('report', 'previous');
+        f.write('select.cjs', `
+const api = require(process.env.API);
+api.discoverForCommand('selection', () => api.discoverSpecs(process.argv[2]));
+`);
+        const run = () => f.run(hooks + `
+discover() { echo discover >> calls; node select.cjs "$CORE_RUNNER"; }
+execute() { [[ -s selection ]] && echo replaced > report; }
+` + command, ['--start', '--refresh-assets'], {API: api});
+        const empty = run();
+        assert.equal(empty.status, 3, empty.stderr);
+        assert.match(empty.stdout, /No (Cypress|Playwright) tests available.*e2e/);
+        assert.equal(f.read('calls'), 'check\ndiscover\n');
+        assert.equal(f.read('report'), 'previous');
+        assert.equal(f.exists('selection'), false);
+        assert.equal(f.exists('lock'), false);
+        fs.mkdirSync(path.join(f.cwd, runner, 'e2e'), {recursive: true});
+        const spec = runner + '/e2e/' + (runner === 'playwright' ? 'sample.spec.ts' : 'sample.cy.js');
+        f.write(spec, 'throw new Error()');
+        const result = run();
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(f.read('report'), 'replaced\n');
+        assert.deepEqual(JSON.parse(f.read('selection')), {schema: 1, runner, specs: [spec]});
+    });
+}

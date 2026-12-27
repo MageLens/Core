@@ -1,6 +1,6 @@
 {
   "name": "@magelens/core",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "description": "Shared tools for browser testing and coverage reporting",
   "license": "Elastic-2.0",
   "files": [
@@ -14,6 +14,8 @@
     "browser-suite/README.md",
     "compose-project/v1",
     "compose-project/README.md",
+    "coverage-command/v1",
+    "coverage-command/README.md",
     "environment-adapter/v1",
     "environment-adapter/README.md",
     "istanbul-coverage/v1",
@@ -32,6 +34,7 @@
     "test:php": "bash php-coverage/tests/run.sh"
   },
   "dependencies": {
+    "globby": "11.1.0",
     "mustache": "4.2.0"
   },
   "exports": {
@@ -40,6 +43,8 @@
     "./browser-suite/v1": "./browser-suite/v1/index.cjs",
     "./browser-suite/v1/browser": "./browser-suite/v1/browser.cjs",
     "./compose-project/v1": "./compose-project/v1/index.sh",
+    "./coverage-command/v1": "./coverage-command/v1/index.cjs",
+    "./coverage-command/v1/command.sh": "./coverage-command/v1/command.sh",
     "./environment-adapter/v1": "./environment-adapter/v1/index.cjs",
     "./environment-adapter/v1/markshust.sh": "./environment-adapter/v1/markshust.sh",
     "./environment-adapter/v1/warden.sh": "./environment-adapter/v1/warden.sh",

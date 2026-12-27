@@ -1,0 +1,89 @@
+// Copyright (c)  MageLens
+// SPDX-License-Identifier: Elastic-2.0
+// License: see LICENSE in the repository root.
+
+const fs = require('node:fs');
+const path = require('node:path');
+const {validateScopeConfig} = require('../../istanbul-coverage/v1/config.cjs');
+
+const roots = {
+    cypress: 'cypress/e2e/**/*.cy.js',
+    playwright: 'playwright/e2e/**/*.spec.{js,ts}'
+};
+
+function checkRunner(runner) {
+    if (typeof runner !== 'string' || !Object.hasOwn(roots, runner)) throw new Error('Unknown browser runner: ' + runner);
+}
+
+function checkObject(value, label) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(label + ' must be an object');
+}
+
+function checkPattern(pattern) {
+    if (typeof pattern !== 'string' || !pattern.trim() || /[\\\x00-\x1f:!]/.test(pattern) ||
+        pattern.split('/').some(part => !part || part === '.' || part === '..') ||
+        /(?:^|[/{,(|])\.\.(?:[/},)|]|$)/.test(pattern)) {
+        throw new Error('Invalid checkout-relative test pattern: ' + pattern);
+    }
+    const stack = [];
+    for (const character of pattern) {
+        if ('[{('.includes(character)) stack.push(character);
+        if (']})'.includes(character) && stack.pop() !== ({']': '[', '}': '{', ')': '('})[character]) {
+            throw new Error('Invalid test glob: ' + pattern);
+        }
+    }
+    if (stack.length) throw new Error('Invalid test glob: ' + pattern);
+}
+
+function validateConfig(config) {
+    checkObject(config, 'Coverage configuration');
+    const {tests = {}, vendorRoots = [], javascript = {}} = config;
+    checkObject(tests, 'tests');
+    for (const [runner, patterns] of Object.entries(tests)) {
+        checkRunner(runner);
+        if (!Array.isArray(patterns) || !patterns.length) throw new Error('Expected nonempty tests.' + runner);
+        patterns.forEach(checkPattern);
+    }
+    if (!Array.isArray(vendorRoots)) throw new Error('vendorRoots must be an array');
+    const seen = [];
+    for (const root of vendorRoots) {
+        if (typeof root !== 'string' || !/^vendor\/[a-zA-Z0-9_-]+\/[a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_-]+)*$/.test(root)
+            || root.split('/').some(part => part === '.' || part === '..')
+            || seen.some(other => other === root || other.startsWith(root + '/') || root.startsWith(other + '/'))) {
+            throw new Error('Invalid or overlapping vendor coverage root: ' + root);
+        }
+        seen.push(root);
+    }
+    validateScopeConfig(javascript);
+    return config;
+}
+
+function readConfig(file = 'coverage.config.json') {
+    return validateConfig(fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {});
+}
+
+function vendorRoots(source, config) {
+    const base = path.resolve(source);
+    return (validateConfig(config).vendorRoots ?? []).filter(root => {
+        let current = base;
+        for (const part of root.split('/')) {
+            current = path.join(current, part);
+            const stat = fs.lstatSync(current, {throwIfNoEntry: false});
+            if (!stat) return false;
+            if (!stat.isDirectory()) throw new Error('Symlinked or invalid vendor directory: ' + current);
+        }
+        if (fs.realpathSync(current) !== current) throw new Error('Symlinked source: ' + current);
+        return true;
+    });
+}
+
+function specPatterns(runner, {config = {}, defaults = []} = {}) {
+    checkRunner(runner);
+    const explicit = validateConfig(config).tests?.[runner];
+    if (explicit) return [...new Set(explicit)];
+    if (!Array.isArray(defaults)) throw new Error('Expected default test patterns');
+    defaults.forEach(checkPattern);
+    return [...new Set([roots[runner], ...defaults])];
+}
+
+module.exports = {readConfig, validateConfig, vendorRoots, specPatterns, checkPattern, checkRunner};

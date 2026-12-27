@@ -1,0 +1,147 @@
+// Copyright (c)  MageLens
+// SPDX-License-Identifier: Elastic-2.0
+// License: see LICENSE in the repository root.
+
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const {readConfig, validateConfig, vendorRoots, specPatterns, discoverSpecs, playwrightSelection,
+    NoSpecsError, readSelection, writeSelection, selectionOutcome} = require('@magelens/core/coverage-command/v1');
+
+function workspace(t) {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'spec project-')));
+    t.after(() => fs.rmSync(root, {force: true, recursive: true}));
+    function write(file, text = 'throw new Error("Spec evaluated before preparation")') {
+        fs.mkdirSync(path.dirname(path.join(root, file)), {recursive: true});
+        fs.writeFileSync(path.join(root, file), text);
+    }
+    return {root, write};
+}
+
+test('configuration checks all runner keys and shares JavaScript scope validation with inventory creation', t => {
+    const {root, write} = workspace(t);
+    const file = path.join(root, 'config.json');
+    assert.deepEqual(readConfig(file), {});
+    const config = {javascript: {metric: 'statements', libraries: ['lib.js'], requiredExecuted: ['main.js'],
+        exclude: [{path: 'copy.js', reason: 'duplicate', replacement: 'main.js'}]}};
+    write('config.json', JSON.stringify(config));
+    assert.deepEqual(readConfig(file), config);
+    for (const bad of [null, [], {tests: null}, {tests: {other: []}}, {tests: {playwright: []}}, {vendorRoots: 'x'}]) {
+        assert.throws(() => validateConfig(bad));
+    }
+    for (const javascript of [null, [], {inline: false}, {metric: 'lines'}, {libraries: 'lib.js'},
+        {exclude: [null]}, {exclude: [{path: 'x'}]}, {requiredExecuted: ['a', 'a']}, {libraries: ['../x']}]) {
+        assert.throws(() => validateConfig({javascript}));
+    }
+});
+
+test('only existing, disjoint, physical vendor directories are included', t => {
+    const {root, write} = workspace(t);
+    write('vendor/org/one/src/main.js');
+    const config = {vendorRoots: ['vendor/org/one/src', 'vendor/org/missing']};
+    assert.deepEqual(vendorRoots(root, config), ['vendor/org/one/src']);
+    for (const roots of [['vendor/org/../other'], ['vendor/org/one', 'vendor/org/one/src'],
+        ['vendor/org/one/src', 'vendor/org/one'], ['vendor/org/one', 'vendor/org/one'], ['src/org/one']]) {
+        assert.throws(() => vendorRoots(root, {vendorRoots: roots}), /Invalid or overlapping/);
+    }
+    fs.symlinkSync('one', path.join(root, 'vendor/org/link'));
+    assert.throws(() => vendorRoots(root, {vendorRoots: ['vendor/org/link/src']}), /Symlinked/);
+});
+
+for (const runner of ['cypress', 'playwright']) {
+    const suffix = runner === 'cypress' ? 'cy.js' : 'spec.ts';
+    const other = runner === 'cypress' ? 'playwright' : 'cypress';
+    const local = runner + '/e2e/root.' + suffix;
+    const defaults = ['src/**/test.' + suffix, 'src/plugin/*.' + suffix];
+    const custom = 'custom/demo.' + suffix;
+
+    test(runner + ' adds defaults, deduplicates overlaps and replaces only the selected runner', t => {
+        const {root, write} = workspace(t);
+        const config = {tests: {[other]: ['other/**']}};
+        const options = {root, defaults, config, exclude: ['src/fixtures/**']};
+        for (const file of [local, 'src/plugin/test.' + suffix, 'src/test.' + suffix, custom,
+            'src/fixtures/test.' + suffix, 'src/node_modules/test.' + suffix, 'copy/' + local]) write(file);
+        assert.deepEqual(discoverSpecs(runner, options).specs, [local, 'src/plugin/test.' + suffix, 'src/test.' + suffix]);
+        config.tests[runner] = ['custom/*.' + suffix, custom];
+        assert.deepEqual(discoverSpecs(runner, {...options, patterns: local}).specs, [custom]);
+        assert.deepEqual(specPatterns(other, {config}), ['other/**']);
+        assert.throws(() => discoverSpecs(runner, {...options, exclude: 'custom/**'}),
+            error => error instanceof NoSpecsError && error.exitCode === 3 && error.message.includes(custom));
+    });
+
+    test(runner + ' snapshots once and checks actual files and detailed outcomes including failures', t => {
+        const {root, write} = workspace(t);
+        write(local);
+        const file = path.join(root, 'selection.json');
+        writeSelection(file, discoverSpecs(runner, {root}));
+        write(runner + '/e2e/later.' + suffix);
+        const saved = readSelection(file, runner);
+        assert.deepEqual(saved.specs, [local]);
+        assert.throws(() => writeSelection(file, saved), /EEXIST/);
+        assert.throws(() => readSelection(file, other));
+        const report = {schema: 1, runner, run: 'new', status: 'failed',
+            specs: runner === 'cypress' ? [{path: local, tests: 1}] : [path.join(root, local)],
+            totalTests: 1, totalPassed: 0, totalFailed: 1, totalPending: 0, totalSkipped: 0,
+            tests: [{title: 'checkout', status: 'failed'}]};
+        const check = changes => selectionOutcome(saved, {...report, ...changes}, {root, run: 'new'});
+        assert.deepEqual(check({}), {status: 'failed', failed: 1, passed: 0, failedTests: ['checkout']});
+        for (const change of [{runner: other}, {run: 'old'}, {specs: []}, {specs: [...report.specs, ...report.specs]},
+            {specs: runner === 'cypress' ? [{path: custom, tests: 1}] : [custom]}, {tests: []}]) assert.throws(() => check(change));
+        for (const change of [{schema: 2}, {specs: []}, {specs: [local, local]}, {specs: ['../x.js']}, {specs: [null]}]) {
+            write('selection.json', JSON.stringify({...saved, ...change}));
+            assert.throws(() => readSelection(file, runner));
+        }
+    });
+}
+
+test('native Cypress patterns keep ordered negations and checkout-relative exclusions', t => {
+    const {root, write} = workspace(t);
+    for (const file of ['one.cy.js', 'two.cy.js', 'ignored.cy.js']) write(file);
+    const patterns = [path.join(root, '*.cy.js'), '!two.cy.js'];
+    const options = {root, patterns, exclude: ['ignored.cy.js']};
+    assert.deepEqual(discoverSpecs('cypress', options).specs, ['one.cy.js']);
+    patterns.push('two.cy.js');
+    assert.deepEqual(discoverSpecs('cypress', options).specs, ['one.cy.js', 'two.cy.js']);
+});
+
+test('rejects unsafe and malformed globs, symlinks and non-spec files', t => {
+    const {root, write} = workspace(t);
+    for (const pattern of ['../test.js', './test.js', '/abs/*', 'C:/tests', 'src\\x', 'src//x', '{src,../x}/a',
+        'test\0', 'unclosed[', 'bad{glob]', '', 1, '!ignored']) {
+        assert.throws(() => specPatterns('playwright', {config: {tests: {cypress: [pattern]}}}));
+    }
+    write('tests/a.js');
+    write('tests/a.txt');
+    fs.symlinkSync('tests', path.join(root, 'alias'));
+    fs.symlinkSync('a.js', path.join(root, 'tests/link.js'));
+    for (const patterns of ['alias/*.js', 'tests/link.js', 'tests/a.txt']) {
+        assert.throws(() => discoverSpecs('cypress', {root, patterns}), /Symlinked|Invalid browser spec/);
+    }
+});
+
+test('Playwright only permits a current plan to omit files subject to grep in every project', async t => {
+    const {root, write} = workspace(t);
+    const shared = 'shared.spec.ts', other = '.hidden/other.spec.js';
+    write(shared);
+    write(other);
+    const defaultGrep = /.*/;
+    const projects = [{project: {grep: defaultGrep}}, {project: {grep: /tag/}}];
+    const configLoader = {loadConfigFromFile: async () => ({projects})};
+    const projectUtils = {collectFilesForProject: async project => (project === projects[0] ? [shared] : [other, shared])
+        .map(file => path.join(root, file))};
+    const load = name => name.endsWith('/common') ? {configLoader, config: {defaultGrep}} : {projectUtils};
+    const selection = await playwrightSelection({root, load});
+    assert.deepEqual(selection.grepSpecs, [other]);
+    const report = {schema: 1, runner: 'playwright', run: 'new', specs: [shared], status: 'passed',
+        totalTests: 1, totalPassed: 1, totalFailed: 0, totalPending: 0, totalSkipped: 0, tests: [{status: 'passed'}]};
+    const check = plan => selectionOutcome(selection, report, {root, run: 'new', plan});
+    const plan = {schema: 1, runner: 'playwright', run: 'new', specs: [shared]};
+    assert.equal(check(plan).status, 'passed');
+    for (const change of [{run: 'old'}, {specs: [other]}, {specs: [shared, 'extra.js']}, {schema: 2}]) {
+        assert.throws(() => check({...plan, ...change}));
+    }
+    fs.unlinkSync(path.join(root, other));
+    assert.throws(() => check(plan));
+});

@@ -7,34 +7,13 @@ const path = require('node:path');
 const {isDeepStrictEqual} = require('node:util');
 const {createCoverageMap} = require('istanbul-lib-coverage');
 
+const {checkRequired, assetPath, validateScopeConfig} = require('./config.cjs');
+
 const schemaVersion = 1;
 
-function checkRequired(files) {
-    if (!Array.isArray(files) || new Set(files).size !== files.length ||
-        files.some(file => typeof file !== 'string' || !file)) {
-        throw new Error('JavaScript requiredExecuted must be an array of unique source paths');
-    }
-}
-
-function assetPath(root, file) {
-    if (typeof file !== 'string' || path.isAbsolute(file) || file.includes('\\') ||
-        file.split('/').some(part => !part || part === '.' || part === '..')) {
-        throw new Error(`Invalid JavaScript scope mapping: ${file}`);
-    }
-    return path.resolve(root, file);
-}
-
 function createScope(files, config, {sourceRoot, exclusion = (file, configured) => configured}) {
-    if (config.metric !== undefined && config.metric !== 'statements') throw new Error('JavaScript reporting uses statements so minified lines do not distort coverage');
-    if (config.inline !== undefined) throw new Error('Remove javascript.inline: JavaScript coverage measures standalone files.');
-    const available = new Set(files), exclusions = new Map();
-    const libraries = new Set(config.libraries || []);
-    const {requiredExecuted = []} = config;
-    checkRequired(requiredExecuted);
-    for (const entry of config.exclude || []) {
-        if (typeof entry.reason !== 'string' || !entry.reason.trim() || exclusions.has(entry.path)) throw new Error(`Invalid JS exclusion: ${entry.path}`);
-        exclusions.set(entry.path, entry);
-    }
+    const available = new Set(files);
+    const {libraries, exclusions, requiredExecuted} = validateScopeConfig(config);
     for (const file of [...exclusions.keys(), ...libraries, ...requiredExecuted]) {
         if (!available.has(file)) throw new Error(`Configured JS asset is missing from the selected scope: ${file}`);
     }
