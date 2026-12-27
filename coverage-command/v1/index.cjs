@@ -5,6 +5,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const {sync: expandDirectories} = require('dir-glob');
+const {makeRe} = require('picomatch');
 const {sync: matchSpecs} = require('globby');
 const {testOutcome} = require('../../browser-suite/v1/index.cjs');
 const {readConfig, validateConfig, vendorRoots, specPatterns, checkPattern, checkRunner} = require('./config.cjs');
@@ -63,6 +64,16 @@ function discoverSpecs(runner, {root = process.cwd(), config = {}, defaults, pat
     return {schema: 1, runner, specs};
 }
 
+// Playwright implicitly prefixes string globs with **/. Anchor patterns to
+// the checkout so copies under fixture directories cannot join the suite.
+function playwrightSpecMatch({root = process.cwd(), config, defaults} = {}) {
+    const prefix = (path.resolve(root) + path.sep).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return specPatterns('playwright', {config, defaults}).map(pattern => {
+        const expression = makeRe(pattern, {dot: true});
+        return new RegExp('^' + prefix + expression.source.slice(1));
+    });
+}
+
 // Use the runner's file matcher without evaluating tests before fixtures exist.
 async function playwrightSelection({root = process.cwd(), configFile = 'playwright.config.cjs', load = require} = {}) {
     const base = fs.realpathSync(root);
@@ -113,7 +124,8 @@ function writeSelection(file, selection) {
 // The command owns the process exit code. Keep library discovery side-effect free.
 async function discoverForCommand(file, discover) {
     try {
-        writeSelection(file, await discover());
+        const selection = await discover();
+        if (file !== undefined) writeSelection(file, selection);
     } catch (error) {
         if (!(error instanceof NoSpecsError)) throw error;
         console.log(error.message);
@@ -121,12 +133,11 @@ async function discoverForCommand(file, discover) {
     }
 }
 
-function selectionOutcome(selection, report, {root = process.cwd(), run, plan} = {}) {
-    checkSelection(selection, report.runner);
-    if (run !== undefined && report.run !== run) throw new Error('Unexpected browser run');
+function expectedSpecs(selection, {root = process.cwd(), run, plan} = {}) {
+    checkSelection(selection, selection.runner);
     const {runner, specs, grepSpecs} = selection;
     root = path.resolve(root);
-    let expected = specs;
+
     if (grepSpecs !== undefined) {
         // Only files selected exclusively by filtered projects may drop out.
         checkSelection(plan, runner);
@@ -137,13 +148,21 @@ function selectionOutcome(selection, report, {root = process.cwd(), run, plan} =
             if (!filtered.has(file)) throw new Error('Missing unfiltered Playwright spec: ' + file);
             checkedFile(root, file);
         }
-        expected = plan.specs;
+        return plan.specs;
     }
+    return specs;
+}
+
+function selectionOutcome(selection, report, {root = process.cwd(), run, plan} = {}) {
+    const {runner} = selection;
+    if (runner !== report.runner) throw new Error('Unexpected browser runner');
+    if (run !== undefined && report.run !== run) throw new Error('Unexpected browser run');
+    const expected = expectedSpecs(selection, {root, run, plan});
     const absolute = file => typeof file === 'string' ? path.resolve(root, file) : file;
     const executed = report.specs?.map(spec => runner === 'cypress'
         ? {...spec, path: absolute(spec?.path)} : absolute(spec));
     return testOutcome({...report, specs: executed}, {expectedSpecs: expected.map(absolute)});
 }
 
-module.exports = {readConfig, validateConfig, vendorRoots, specPatterns, discoverSpecs, playwrightSelection,
-    NoSpecsError, readSelection, writeSelection, discoverForCommand, selectionOutcome};
+module.exports = {readConfig, validateConfig, vendorRoots, specPatterns, discoverSpecs, playwrightSpecMatch, playwrightSelection,
+    NoSpecsError, readSelection, writeSelection, discoverForCommand, expectedSpecs, selectionOutcome};

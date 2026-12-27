@@ -36,7 +36,8 @@
   "dependencies": {
     "dir-glob": "3.0.1",
     "globby": "11.1.0",
-    "mustache": "4.2.0"
+    "mustache": "4.2.0",
+    "picomatch": "2.3.2"
   },
   "exports": {
     "./browser-runner/v1": "./browser-runner/index.cjs",

@@ -172,3 +172,16 @@ test('Playwright only permits a current plan to omit files subject to grep in ev
     fs.unlinkSync(path.join(root, other));
     assert.throws(() => check(plan));
 });
+
+test('Playwright matchers anchor root and adapter globs and honor configured replacements', t => {
+    const {playwrightSpecMatch} = require('@magelens/core/coverage-command/v1');
+    const {root} = workspace(t);
+    const matches = (file, config) => playwrightSpecMatch({root, config, defaults: ['src/**/*.spec.ts']})
+        .some(pattern => pattern.test(path.join(root, file)));
+    assert.ok(matches('playwright/e2e/.hidden/cart.spec.js'));
+    assert.ok(matches('src/cart.spec.ts'));
+    assert.ok(!matches('fixtures/playwright/e2e/cart.spec.ts'));
+    const config = {tests: {playwright: ['checks/*.check.js']}};
+    assert.ok(matches('checks/one.check.js', config));
+    assert.ok(!matches('playwright/e2e/cart.spec.ts', config));
+});

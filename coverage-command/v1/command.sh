@@ -74,7 +74,7 @@ core_coverage_options() {
 core_check_record_storage() {
     case "${1:-}" in
         ''|compressed|raw) return 0 ;;
-        *) _core_command_error 'Record storage must be raw or compressed.' ;;
+        *) _core_command_error "${2:-Record storage} must be raw or compressed." ;;
     esac
 }
 
@@ -129,13 +129,18 @@ core_docker_preflight() {
         (BASH_REMATCH[2] == 24 && BASH_REMATCH[3] >= 4))) )) || _core_command_error 'Docker Compose v2.24.4+ is required.'
 }
 
-core_with_workflow_lock() (
+# For entry points which must handle signals and cleanup in the original process.
+core_acquire_workflow_lock() {
     local _core_lock=$1 _core_cleanup
-    shift
     mkdir "$_core_lock" 2>/dev/null || { _core_command_error "Cannot acquire $_core_lock. Check for an active install or coverage run."; return 1; }
     # Bash 3.2 drops function locals before the subshell's EXIT trap runs.
     printf -v _core_cleanup 'rmdir %q' "$_core_lock"
     trap "$_core_cleanup" EXIT
+}
+
+core_with_workflow_lock() (
+    core_acquire_workflow_lock "$1" || return 1
+    shift
     # Keep the caller's cleanup traps and working directory separate from the lock.
     ( "$@" )
 )
