@@ -5,10 +5,12 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const {sync: expandDirectories} = require('dir-glob');
-const {makeRe} = require('picomatch');
+const {braceExpand, makeRe} = require('micromatch');
 const {sync: matchSpecs} = require('globby');
 const {testOutcome} = require('../../browser-suite/v1/index.cjs');
 const {readConfig, validateConfig, vendorRoots, specPatterns, checkPattern, checkRunner} = require('./config.cjs');
+
+const specExtensions = ['js', 'ts', 'jsx', 'tsx', 'cjs', 'cts', 'cjsx', 'ctsx', 'mjs', 'mts', 'mjsx', 'mtsx'];
 
 class NoSpecsError extends Error {
     constructor(runner, searched) {
@@ -19,7 +21,8 @@ class NoSpecsError extends Error {
 }
 
 function checkPath(file) {
-    if (typeof file !== 'string' || file.startsWith('.runtime/') || /[\\:\x00-\x1f]/.test(file) || !/\.[cm]?[jt]sx?$/.test(file)
+    if (typeof file !== 'string' || file.startsWith('.runtime/') || /[\\:\x00-\x1f]/.test(file)
+        || !specExtensions.some(extension => file.endsWith('.' + extension))
         || file.split('/').some(part => !part || part === '.' || part === '..' || part === 'node_modules')) {
         throw new Error('Invalid browser spec path: ' + file);
     }
@@ -33,6 +36,13 @@ function checkedFile(root, file) {
         throw new Error('Symlinked or invalid browser spec: ' + file);
     }
     return relative;
+}
+
+function expandSpecDirectories(patterns, cwd) {
+    // Include only runnable files from directories, but exclude whole directories on negation.
+    return patterns.flatMap(pattern => expandDirectories(pattern, {
+        cwd, extensions: pattern.startsWith('!') ? undefined : specExtensions
+    }));
 }
 
 // An adapter can supply runner configuration. Explicit tests in coverage config
@@ -55,8 +65,8 @@ function discoverSpecs(runner, {root = process.cwd(), config = {}, defaults, pat
     ignore.push('**/node_modules/**', '.runtime/**');
     // Globby 11 expands ignored directories relative to process.cwd(). Resolve
     // both ordered negations and exclusions against the selected checkout.
-    const expand = patterns => expandDirectories(patterns, {cwd: base});
-    const files = matchSpecs(expand(selected), {cwd: base, ignore: expand(ignore), dot: runner === 'playwright',
+    const files = matchSpecs(expandSpecDirectories(selected, base), {
+        cwd: base, ignore: expandDirectories(ignore, {cwd: base}), dot: runner === 'playwright',
         expandDirectories: false, followSymbolicLinks: false, onlyFiles: false})
         .filter(file => !fs.lstatSync(path.join(base, file)).isDirectory());
     const specs = [...new Set(files.map(file => checkedFile(base, file)))].sort();
@@ -67,9 +77,14 @@ function discoverSpecs(runner, {root = process.cwd(), config = {}, defaults, pat
 // Playwright implicitly prefixes string globs with **/. Anchor patterns to
 // the checkout so copies under fixture directories cannot join the suite.
 function playwrightSpecMatch({root = process.cwd(), config, defaults} = {}) {
-    const prefix = (path.resolve(root) + path.sep).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    return specPatterns('playwright', {config, defaults}).map(pattern => {
-        const expression = makeRe(pattern, {dot: true});
+    const base = path.resolve(root);
+    const prefix = (base + path.sep).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const patterns = specPatterns('playwright', {config, defaults});
+    // Match fast-glob's brace expansion before compiling globs, including padded ranges.
+    const expanded = expandSpecDirectories(patterns, base)
+        .flatMap(pattern => braceExpand(pattern, {nodupes: true, keepEscaping: true}));
+    return expanded.map(pattern => {
+        const expression = makeRe(pattern, {dot: true, posix: true});
         return new RegExp('^' + prefix + expression.source.slice(1));
     });
 }

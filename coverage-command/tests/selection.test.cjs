@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const {readConfig, validateConfig, vendorRoots, specPatterns, discoverSpecs, playwrightSelection,
+const {readConfig, validateConfig, vendorRoots, specPatterns, discoverSpecs, playwrightSpecMatch, playwrightSelection,
     NoSpecsError, readSelection, writeSelection, selectionOutcome} = require('@magelens/core/coverage-command/v1');
 
 function workspace(t) {
@@ -173,8 +173,34 @@ test('Playwright only permits a current plan to omit files subject to grep in ev
     assert.throws(() => check(plan));
 });
 
+for (const [pattern, expected, omitted] of [
+    ['specs/**/[!s]*.spec.ts', ['specs/keep.spec.ts'], ['specs/nested/skip.spec.ts']],
+    ['ranges/{01..03}.spec.ts', ['ranges/01.spec.ts', 'ranges/02.spec.ts', 'ranges/03.spec.ts'],
+        ['ranges/01XX03.spec.ts', 'ranges/1.spec.ts', 'ranges/04.spec.ts']],
+    ['specs', ['specs/login.spec.ts', 'specs/nested/other.spec.mjs'], ['specs/README.md', 'specs/nested/data.json']]
+]) {
+    test('Playwright matchers agree with discovery for ' + pattern, t => {
+        const {root, write} = workspace(t);
+        const files = [...expected, ...omitted, 'copy/' + expected[0]];
+        for (const file of files) write(file);
+        const options = {root, config: {tests: {playwright: [pattern]}}};
+        assert.deepEqual(discoverSpecs('playwright', options).specs, expected);
+        const matchers = playwrightSpecMatch(options);
+        assert.deepEqual(files.filter(file => matchers.some(re => re.test(path.join(root, file)))), expected);
+    });
+}
+
+test('a directory with only assets is an empty suite, but an explicit asset is invalid', t => {
+    const {root, write} = workspace(t);
+    write('specs/README.md');
+    for (const runner of ['cypress', 'playwright']) {
+        assert.throws(() => discoverSpecs(runner, {root, patterns: 'specs'}),
+            error => error instanceof NoSpecsError && error.exitCode === 3);
+        assert.throws(() => discoverSpecs(runner, {root, patterns: 'specs/README.md'}), /Invalid browser spec path/);
+    }
+});
+
 test('Playwright matchers anchor root and adapter globs and honor configured replacements', t => {
-    const {playwrightSpecMatch} = require('@magelens/core/coverage-command/v1');
     const {root} = workspace(t);
     const matches = (file, config) => playwrightSpecMatch({root, config, defaults: ['src/**/*.spec.ts']})
         .some(pattern => pattern.test(path.join(root, file)));

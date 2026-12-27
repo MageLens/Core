@@ -113,6 +113,23 @@ execute() {
     assert.equal(f.exists('lock'), true);
 });
 
+test('changing directories before exit releases only the acquired checkout lock', t => {
+    const f = workspace(t);
+    const result = f.run(`
+core_acquire_workflow_lock lock
+mkdir other
+(
+    cd other
+    core_acquire_workflow_lock lock
+    cd ..
+)
+if core_with_workflow_lock lock true; then exit 42; fi
+`);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(f.exists('other/lock'), false);
+    assert.equal(f.exists('lock'), false);
+});
+
 test('lock cleanup preserves the literal path and callback exit status', t => {
     const f = workspace(t);
     const lock = "project's lock $(touch unexpected)";

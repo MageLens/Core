@@ -132,6 +132,7 @@ core_docker_preflight() {
 # For entry points which must handle signals and cleanup in the original process.
 core_acquire_workflow_lock() {
     local _core_lock=$1 _core_cleanup
+    [[ "$_core_lock" == /* ]] || _core_lock="$PWD/$_core_lock"
     mkdir "$_core_lock" 2>/dev/null || { _core_command_error "Cannot acquire $_core_lock. Check for an active install or coverage run."; return 1; }
     # Bash 3.2 drops function locals before the subshell's EXIT trap runs.
     printf -v _core_cleanup 'rmdir %q' "$_core_lock"
