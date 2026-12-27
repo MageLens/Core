@@ -20,7 +20,7 @@ function checkObject(value, label) {
 }
 
 function checkPattern(pattern) {
-    if (typeof pattern !== 'string' || !pattern.trim() || /[\\\x00-\x1f:!]/.test(pattern) ||
+    if (typeof pattern !== 'string' || !pattern.trim() || pattern.startsWith('!') || /[\\\x00-\x1f:]/.test(pattern) ||
         pattern.split('/').some(part => !part || part === '.' || part === '..') ||
         /(?:^|[/{,(|])\.\.(?:[/},)|]|$)/.test(pattern)) {
         throw new Error('Invalid checkout-relative test pattern: ' + pattern);

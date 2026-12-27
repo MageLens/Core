@@ -34,6 +34,7 @@
     "test:php": "bash php-coverage/tests/run.sh"
   },
   "dependencies": {
+    "dir-glob": "3.0.1",
     "globby": "11.1.0",
     "mustache": "4.2.0"
   },

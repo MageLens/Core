@@ -4,6 +4,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const {sync: expandDirectories} = require('dir-glob');
 const {sync: matchSpecs} = require('globby');
 const {testOutcome} = require('../../browser-suite/v1/index.cjs');
 const {readConfig, validateConfig, vendorRoots, specPatterns, checkPattern, checkRunner} = require('./config.cjs');
@@ -51,8 +52,12 @@ function discoverSpecs(runner, {root = process.cwd(), config = {}, defaults, pat
     const ignore = [].concat(exclude);
     ignore.forEach(checkPattern);
     ignore.push('**/node_modules/**', '.runtime/**');
-    const files = matchSpecs(selected, {cwd: base, ignore, dot: runner === 'playwright',
-        expandDirectories: false, followSymbolicLinks: false, onlyFiles: false});
+    // Globby 11 expands ignored directories relative to process.cwd(). Resolve
+    // both ordered negations and exclusions against the selected checkout.
+    const expand = patterns => expandDirectories(patterns, {cwd: base});
+    const files = matchSpecs(expand(selected), {cwd: base, ignore: expand(ignore), dot: runner === 'playwright',
+        expandDirectories: false, followSymbolicLinks: false, onlyFiles: false})
+        .filter(file => !fs.lstatSync(path.join(base, file)).isDirectory());
     const specs = [...new Set(files.map(file => checkedFile(base, file)))].sort();
     if (!specs.length) throw new NoSpecsError(runner, selected);
     return {schema: 1, runner, specs};

@@ -121,6 +121,18 @@ test('lock cleanup preserves the literal path and callback exit status', t => {
     assert.deepEqual(fs.readdirSync(f.cwd), ['command.sh']);
 });
 
+test('adapter state cannot replace the registered workflow callbacks', t => {
+    const f = workspace(t);
+    f.save();
+    const result = f.run(`
+check() { discover=workspace; }
+discover() { run=unique-456; }
+execute() { echo "$discover $run $1"; }
+` + command);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, 'workspace unique-456 managed\n');
+});
+
 test('only an explicitly external application skips discovery', t => {
     const f = workspace(t);
     f.save('application', 'cypress', 'external');

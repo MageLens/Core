@@ -106,6 +106,33 @@ test('native Cypress patterns keep ordered negations and checkout-relative exclu
     assert.deepEqual(discoverSpecs('cypress', options).specs, ['one.cy.js', 'two.cy.js']);
 });
 
+test('directory exclusions apply even when discovery starts inside the omitted directory', t => {
+    const {root, write} = workspace(t);
+    write('specs/omit/hidden.cy.js');
+    write('specs/keep.cy.js');
+    const inside = 'specs/omit/*.cy.js';
+    for (const options of [{patterns: [inside], exclude: ['specs/omit']}, {patterns: [inside, '!specs/omit']}]) {
+        assert.throws(() => discoverSpecs('cypress', {root, ...options}),
+            error => error instanceof NoSpecsError && error.exitCode === 3);
+    }
+    assert.deepEqual(discoverSpecs('cypress', {root, patterns: ['specs', '!specs/omit']}).specs, ['specs/keep.cy.js']);
+});
+
+test('Cypress extglobs and negated character classes preserve native matching', t => {
+    const {root, write} = workspace(t);
+    for (const name of ['keep', 'skip', 'suite']) write('specs/' + name + '.cy.js');
+    for (const [pattern, expected] of [
+        ['specs/**/!(skip).cy.js', ['specs/keep.cy.js', 'specs/suite.cy.js']],
+        ['specs/**/[!s]*.cy.js', ['specs/keep.cy.js']]
+    ]) {
+        assert.deepEqual(discoverSpecs('cypress', {root, patterns: [pattern]}).specs, expected);
+        assert.deepEqual(discoverSpecs('cypress', {root, config: {tests: {cypress: [pattern]}}}).specs, expected);
+    }
+    for (const pattern of ['!../outside', 'specs/!(..|skip)/x', 'specs/!(skip)/../x']) {
+        assert.throws(() => discoverSpecs('cypress', {root, patterns: [pattern]}), /Invalid checkout-relative/);
+    }
+});
+
 test('rejects unsafe and malformed globs, symlinks and non-spec files', t => {
     const {root, write} = workspace(t);
     for (const pattern of ['../test.js', './test.js', '/abs/*', 'C:/tests', 'src\\x', 'src//x', '{src,../x}/a',

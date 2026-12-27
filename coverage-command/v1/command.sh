@@ -130,40 +130,39 @@ core_docker_preflight() {
 }
 
 core_with_workflow_lock() (
-    local lock=$1 cleanup
+    local _core_lock=$1 _core_cleanup
     shift
-    mkdir "$lock" 2>/dev/null || { _core_command_error "Cannot acquire $lock. Check for an active install or coverage run."; return 1; }
+    mkdir "$_core_lock" 2>/dev/null || { _core_command_error "Cannot acquire $_core_lock. Check for an active install or coverage run."; return 1; }
     # Bash 3.2 drops function locals before the subshell's EXIT trap runs.
-    printf -v cleanup 'rmdir %q' "$lock"
-    trap "$cleanup" EXIT
+    printf -v _core_cleanup 'rmdir %q' "$_core_lock"
+    trap "$_core_cleanup" EXIT
     # Keep the caller's cleanup traps and working directory separate from the lock.
     ( "$@" )
 )
 
 _core_run_locked() {
-    local profile=$1 check=$2 discover=$3 run=$4 runner=$CORE_RUNNER session=$CORE_SESSION
+    # Positional parameters stay private when callbacks assign shell variables.
+    local _core_runner=$CORE_RUNNER _core_session=$CORE_SESSION
     # Installation may have finished between the initial read and mkdir.
-    core_read_profile "$profile" "$CORE_KIND" "$CORE_TARGET" || return 1
-    if [[ "$runner" != "$CORE_RUNNER" || "$session" != "$CORE_SESSION" ]]; then
+    core_read_profile "$1" "$CORE_KIND" "$CORE_TARGET" || return 1
+    if [[ "$_core_runner" != "$CORE_RUNNER" || "$_core_session" != "$CORE_SESSION" ]]; then
         _core_command_error 'Installation changed. Retry the command.'
         return 1
     fi
-    "$check" || return 1
+    "$2" || return 1
     if [[ "$CORE_SESSION" == managed ]]; then
-        "$discover" || return $?
+        "$3" || return $?
     fi
-    "$run" "$CORE_SESSION"
+    "$4" "$CORE_SESSION"
 }
 
 core_coverage_command() {
-    local profile=$1 lock=$2 check=$3 discover=$4 run=$5
-    shift 5
-    core_coverage_options "$@" || return 1
+    core_coverage_options "${@:6}" || return 1
     (( ! CORE_HELP )) || return 0
-    core_read_profile "$profile" "${CORE_EXPECTED_KIND:-}" "${CORE_EXPECTED_TARGET:-}" || return 1
+    core_read_profile "$1" "${CORE_EXPECTED_KIND:-}" "${CORE_EXPECTED_TARGET:-}" || return 1
     if [[ -n "$CORE_REQUESTED_RUNNER" && "$CORE_REQUESTED_RUNNER" != "$CORE_RUNNER" ]]; then
         _core_command_error 'This runner is not installed. Select it during installation.'
         return 1
     fi
-    core_with_workflow_lock "$lock" _core_run_locked "$profile" "$check" "$discover" "$run"
+    core_with_workflow_lock "$2" _core_run_locked "$1" "$3" "$4" "$5"
 }
