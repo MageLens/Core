@@ -130,10 +130,12 @@ core_docker_preflight() {
 }
 
 core_with_workflow_lock() (
-    local lock=$1
+    local lock=$1 cleanup
     shift
     mkdir "$lock" 2>/dev/null || { _core_command_error "Cannot acquire $lock. Check for an active install or coverage run."; return 1; }
-    trap 'rmdir "$lock"' EXIT
+    # Bash 3.2 drops function locals before the subshell's EXIT trap runs.
+    printf -v cleanup 'rmdir %q' "$lock"
+    trap "$cleanup" EXIT
     # Keep the caller's cleanup traps and working directory separate from the lock.
     ( "$@" )
 )

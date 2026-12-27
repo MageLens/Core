@@ -21,8 +21,8 @@ function workspace(t) {
     const write = (file, value) => fs.writeFileSync(path.join(cwd, file), value);
     const exists = file => fs.existsSync(path.join(cwd, file));
     function run(script, args = [], env = {}) {
-        return spawnSync('/bin/bash', ['-euo', 'pipefail', '-c', 'source ./command.sh\n' + script, 'test', ...args],
-            {cwd, encoding: 'utf8', env: {PATH: process.env.PATH, ...env}});
+        return spawnSync('/bin/bash', ['--norc', '-euo', 'pipefail', '-c', 'source ./command.sh\n' + script, 'test', ...args],
+            {cwd, encoding: 'utf8', env: {HOME: cwd, PATH: process.env.PATH, ...env}});
     }
     function save(kind = 'application', runner = 'cypress', session = 'managed') {
         const result = run('core_save_profile profile "$@" "$PWD"', [kind, runner, session]);
@@ -111,6 +111,14 @@ execute() {
     fs.mkdirSync(path.join(f.cwd, 'lock'));
     assert.equal(f.run(hooks + command).status, 1);
     assert.equal(f.exists('lock'), true);
+});
+
+test('lock cleanup preserves the literal path and callback exit status', t => {
+    const f = workspace(t);
+    const lock = "project's lock $(touch unexpected)";
+    const result = f.run('core_with_workflow_lock "$1" exit 3', [lock]);
+    assert.equal(result.status, 3, result.stderr);
+    assert.deepEqual(fs.readdirSync(f.cwd), ['command.sh']);
 });
 
 test('only an explicitly external application skips discovery', t => {
