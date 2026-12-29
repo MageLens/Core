@@ -32,12 +32,17 @@ function windows(source) {
 
 function checkArchitecture(...roots) {
     const owners = new Map();
+    const exact = new Map();
     function scan(root, files) {
         const current = new Map();
         for (const file of files) {
             const source = fs.readFileSync(path.join(root, file), 'utf8');
+            const body = source.replace(/^\s*(?:\/\*[^]*?\*\/|\/\/[^\n]*|#[^\n]*)/gm, '').trim();
+            if (body && exact.has(body) && exact.get(body).root !== root)
+                throw new Error('Duplicate implementation in ' + file + ' and ' + exact.get(body).file);
+            if (body) exact.set(body, {root, file});
             if (root !== __dirname) {
-                if (/\.collectFilesForProject\s*\(|\bcypress\.run\s*\(|\b(?:warmupPlaywright|cypressResults|playwrightResults)\s*\(/.test(source))
+                if (/\.collectFilesForProject\s*\(|\bcypress\.run\s*\(|\b(?:warmupPlaywright|cypressResults|playwrightResults|playwrightBrowser)\s*\(/.test(source))
                     throw new Error('Local runner implementation in ' + file);
                 if (/(?:^|\/)(?:run-coverage|install(?:\.sh)?)$/.test(file)) {
                     assert.match(source, /core_(?:coverage|installation)_command\b/, file);
@@ -51,10 +56,10 @@ function checkArchitecture(...roots) {
         }
         for (const [key, owner] of current) owners.set(key, owner);
     }
-    scan(__dirname, ['command.sh', 'config.cjs', 'index.cjs', 'execution.cjs', 'playwright.config.cjs', 'cypress.config.cjs']);
+    scan(__dirname, ['../../browser-suite/v1/fixtures.cjs', '../../browser-suite/v1/index.cjs', '../../browser-suite/v1/results.cjs', 'command.sh', 'config.cjs', 'index.cjs', 'execution.cjs', 'playwright.config.cjs', 'cypress.config.cjs']);
     for (const root of roots) {
         const files = execFileSync('git', ['ls-files', '-z'], {cwd: root, encoding: 'utf8'}).split('\0');
-        scan(root, files.filter(file => /^(?:install\.sh|bin\/(?:install|install-demo|install-coverage|run-coverage|run-(?:browser|playwright)\.cjs|test-suites\.cjs|project\.cjs|profile\.sh)|demo\/(?:(?:execute|discover)\.cjs|run\.sh)|playwright\/reporter\.cjs)$/.test(file))
+        scan(root, files.filter(file => /^(?:install\.sh|bin\/(?:install|install-demo|install-coverage|common|finalize\.cjs|check-coverage-inputs\.cjs|adapter-arguments|run-coverage|run-(?:browser|playwright)\.cjs|test-suites\.cjs|project\.cjs|profile\.sh)|demo\/(?:(?:execute|discover)\.cjs|run\.sh)|playwright\/(?:support|reporter)\.cjs)$/.test(file))
             .filter(file => !(file === 'install.sh' && files.includes('bin/install'))));
     }
 }

@@ -112,3 +112,29 @@ test('structural checks catch a renamed partial implementation', () => {
     const original = windows(code);
     assert.ok([...windows(altered)].some(key => original.has(key)));
 });
+
+test('publication validates run identity, request, optional command and collector totals together', () => {
+    const {checkCollection} = require(api);
+    const request = {mode: 'hit-only'};
+    const php = {run: 'current', requests: [request], commands: [request], collection: 'manifest', covered: 1, total: 2};
+    const check = (change = {}, extra = {}) => checkCollection({id: 'current'}, {...php, ...change},
+        {total: {statements: {covered: 0, total: 0}}}, extra);
+    check({commands: undefined});
+    check({}, {commands: 1});
+    for (const change of [{run: 'stale'}, {requests: []}, {requests: [{}]}, {covered: 3}]) assert.throws(() => check(change));
+    assert.throws(() => check({commands: [{}]}, {commands: 1}), /native hit-only/);
+    assert.throws(() => check({}, {commands: 2}), /CLI PHP/);
+    assert.throws(() => check({}, {totals: [{covered: NaN, total: 3}]}), /Invalid coverage totals/);
+});
+
+test('result files use adapter rendering only after every output is valid', t => {
+    const {cwd} = workspace(t);
+    const {writeResultBadges} = require(api);
+    const options = {runner: 'cypress', tests: {count: 1}, metrics: {lines: {percent: 25}},
+        suiteBadge: tests => String(tests.count), badge: (type, percent) => type + percent};
+    assert.throws(() => writeResultBadges({...options, metrics: {'../bad': {}}}, cwd), /Invalid badge/);
+    assert.ok(!fs.existsSync(path.join(cwd, 'badges')));
+    writeResultBadges(options, cwd);
+    assert.equal(fs.readFileSync(path.join(cwd, 'badges/cypress.svg'), 'utf8'), '1');
+    assert.equal(fs.readFileSync(path.join(cwd, 'badges/lines.svg'), 'utf8'), 'lines25');
+});

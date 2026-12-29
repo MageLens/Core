@@ -1,0 +1,73 @@
+// Copyright (c)  MageLens
+// SPDX-License-Identifier: Elastic-2.0
+// License: see LICENSE in the repository root.
+
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const {EventEmitter} = require('node:events');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const {browserIdentityFixture, observeApplicationErrors, withPlaywrightCoverage} = require('@magelens/core/browser-suite/v1');
+
+test('auto fixture records actual identity and application errors from existing and new pages', async () => {
+    const [identity, {auto}] = browserIdentityFixture('browser');
+    assert.equal(auto, true);
+    const info = {annotations: []};
+    const browser = {browserType: () => ({name: () => 'chromium'}),
+        newBrowserCDPSession: () => ({send: () => ({product: 'Chrome/1.2.3.4'}), detach() {}})};
+    await identity({browser}, () => assert.equal(info.annotations.length, 1), info);
+    assert.deepEqual(JSON.parse(info.annotations[0].description), {name: 'chrome', version: '1.2.3.4'});
+    const pages = [new EventEmitter()];
+    const context = Object.assign(new EventEmitter(), {pages: () => pages});
+    const first = [];
+    await assert.rejects(observeApplicationErrors(context, async () => {
+        pages[0].emit('pageerror', Error('first'));
+        pages.push(new EventEmitter());
+        context.emit('page', pages[1]);
+        pages[1].emit('pageerror', Error('second'));
+    }, errors => ({toEqual(expected) { assert.deepEqual(errors, expected); }}), error => first.push(error.message)), /second/);
+    assert.deepEqual(first, ['first']);
+    assert.equal(context.listenerCount('page'), 0);
+    for (const page of pages) assert.equal(page.listenerCount('pageerror'), 0);
+});
+
+for (const failure of ['close', 'teardown', null]) {
+    test('frame transfer, run cookies and cleanup with ' + (failure || 'successful publication'), async t => {
+        const cwd = process.cwd();
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fixture-'));
+        t.after(() => { process.chdir(cwd); fs.rmSync(root, {force: true, recursive: true}); });
+        process.chdir(root);
+        fs.mkdirSync('coverage');
+        fs.writeFileSync('coverage/run.json', JSON.stringify({id: 'current'}));
+        let transfers = 0, collected, recorded;
+        const close = async () => {};
+        const page = {close, frames: () => [{evaluate() {
+            transfers++;
+            if (failure === 'teardown' || (failure === 'close' && transfers === 1)) throw Error('transfer failed');
+        }}]};
+        const context = Object.assign(new EventEmitter(), {
+            pages: () => [page], addInitScript() {},
+            addCookies(cookies) {
+                assert.deepEqual(cookies.map(cookie => [cookie.domain, cookie.value]), [['example.test', 'current'], ['example.test', 'attempt']]);
+            },
+            exposeBinding(binding, receive) { receive({}, {id: 'document', coverage: {}}); }
+        });
+        const result = withPlaywrightCoverage(context, 'https://example.test', async () => {
+            if (failure === 'close') await assert.rejects(page.close(), /transfer failed/);
+        }, {attempt: 'attempt', publisher() {}, onCollected: (_, state) => { collected = state; },
+            onError: error => { recorded = error.message; }});
+        if (failure === 'teardown') {
+            await assert.rejects(result, /transfer failed/);
+            assert.equal(recorded, 'transfer failed');
+            assert.equal(collected, undefined);
+            assert.ok(!fs.existsSync('.nyc_output'));
+        } else {
+            await result;
+            assert.equal(collected.flushFailed, failure === 'close');
+            assert.equal(fs.readdirSync('.nyc_output').length, 1);
+        }
+        assert.equal(page.close, close);
+        assert.equal(context.listenerCount('page'), 0);
+    });
+}

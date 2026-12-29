@@ -8,7 +8,7 @@ const {createHash, randomUUID} = require('node:crypto');
 const {spawnSync} = require('node:child_process');
 const loadRunner = require('node:module').createRequire(path.resolve('package.json'));
 const suite = require('../../browser-suite/v1/index.cjs');
-const {readConfig, discoverSpecs, playwrightSelection, discoverForCommand, readSelection,
+const {readConfig, checkRunner, discoverSpecs, playwrightSelection, discoverForCommand, readSelection,
     writeSelection, expectedSpecs, selectionOutcome} = require('./index.cjs');
 
 const configPath = runner => path.resolve(runner + '.config.cjs');
@@ -117,6 +117,39 @@ function recordedOutcome(file, run, results) {
     return selectionOutcome(selection, results, selectionOptions(selection, run.id));
 }
 
+function browserReport(run, directory) {
+    const runner = run.runner ?? 'cypress';
+    checkRunner(runner);
+    return {runner, tests: read(resultPath(runner, directory))};
+}
+
+function checkCollection(run, php, js, {commands, totals = []} = {}) {
+    const assert = require('node:assert/strict');
+    assert.equal(php.run, run.id);
+    assert.ok(php.requests.length > 0, 'No current-run PHP requests were collected');
+    if (commands !== undefined) assert.equal(php.commands.length, commands, 'Missing or extra current-run CLI PHP coverage');
+    if (php.collection === 'manifest') {
+        const records = commands === undefined ? php.requests : [...php.requests, ...php.commands];
+        assert.ok(records.every(record => record.mode === 'hit-only'), 'Expected validated native hit-only exports');
+    }
+    for (const {covered, total} of [php, js.total.statements, ...totals]) {
+        assert.ok(Number.isFinite(covered) && Number.isFinite(total) && covered >= 0 && covered <= total, 'Invalid coverage totals');
+    }
+}
+
+// Adapters decide whether a report is publishable and how each SVG is rendered.
+function writeResultBadges({runner, tests, metrics, suiteBadge, badge}, directory = 'coverage') {
+    checkRunner(runner);
+    const root = path.join(directory, 'badges');
+    const files = new Map([[runner, suiteBadge(tests, runner)]]);
+    for (const [type, metric] of Object.entries(metrics)) {
+        if (!/^[a-z][a-z0-9_-]*$/.test(type) || files.has(type)) throw new Error('Invalid badge key');
+        files.set(type, badge(type, metric.percent, metric.status));
+    }
+    fs.mkdirSync(root, {recursive: true});
+    for (const [type, svg] of files) fs.writeFileSync(path.join(root, type + '.svg'), svg);
+}
+
 function checkResults(selection, results, run, policy, directory) {
     requireRun(results, run);
     const options = selectionOptions(selection, run, directory);
@@ -197,4 +230,4 @@ function runBrowser(runner, options) {
 }
 
 module.exports = {nativeSelection, selectedSuite, discoverSuite, executeSuite, runBrowser, reporter, selectionOptions,
-    checkResults, preparedSelection, recordedOutcome, cypressExcludes};
+    checkResults, checkCollection, browserReport, writeResultBadges, preparedSelection, recordedOutcome, cypressExcludes};
