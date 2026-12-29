@@ -87,7 +87,7 @@
     }
   },
   "devDependencies": {
-    "@playwright/test": "1.66.1",
-    "istanbul-lib-coverage": "3.2.2"
+    "istanbul-lib-coverage": "3.2.2",
+    "playwright": "1.66.1"
   }
 }

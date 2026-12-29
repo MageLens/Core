@@ -125,9 +125,7 @@ _core_valid_profile() {
 # Commit the new selection only after installation succeeds, under the workflow lock.
 core_save_profile() {
     local file=$1 kind=$2 runner=$3 session=$4 target=$5 temporary
-    [[ ${6:-} != *
-PY\n'* && ${6:-} != *
-PY\r'* ]] || return 1
+    [[ ${6:-} != *$'\n'* && ${6:-} != *$'\r'* ]] || return 1
     if ! _core_valid_profile "$kind" "$runner" "$session" "$target" || [[ -L "$file" || -d "$file" ]]; then
         _core_command_error 'Invalid installation profile or target.'
         return 1

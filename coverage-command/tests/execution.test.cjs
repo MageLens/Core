@@ -28,14 +28,15 @@ test('Playwright only evaluates selected project members and preserves grep and 
     write('playwright.config.cjs', `module.exports = {workers:1, projects:[
         {name:'a', testMatch:'**/*.spec.js', grep:/keep/, grepInvert:/never/},
         {name:'b', testMatch:'**/other.spec.js'}]};`);
-    write('chosen [1].spec.js', `const {test}=require('@playwright/test');
+    write('chosen [1].spec.js', `const {test}=require('playwright/test');
         test('keep', ({}, info)=>require('node:fs').writeFileSync('executed', info.project.name));
         test('keep never', ()=>{throw Error('inverted')});`);
-    write('other.spec.js', "require('@playwright/test').test('other', ()=>{});");
+    write('other.spec.js', "require('playwright/test').test('other', ()=>{});");
     run("api.discoverSuite('playwright','selection')");
     assert.equal(fs.existsSync(path.join(cwd, 'executed')), false);
     write('added.spec.js', "throw Error('must never import this file')");
-    run("api.executeSuite('playwright','selection',{native:true,directory:'.'})");
+    const cli = path.resolve(path.dirname(require.resolve('playwright/package.json')), require('playwright/package.json').bin.playwright);
+    run(`api.executeSuite('playwright','selection',{native:true,directory:'.',load:{resolve:()=>${JSON.stringify(cli)}}})`);
     assert.equal(fs.readFileSync(path.join(cwd, 'executed'), 'utf8'), 'a');
     fs.renameSync(path.join(cwd, 'other.spec.js'), path.join(cwd, 'renamed.spec.js'));
     assert.match(run("api.executeSuite('playwright','selection',{native:true,directory:'.'})", 1).stderr, /ENOENT/);
