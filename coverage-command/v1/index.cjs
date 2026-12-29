@@ -90,16 +90,22 @@ function playwrightSpecMatch({root = process.cwd(), config, defaults} = {}) {
 }
 
 // Use the runner's file matcher without evaluating tests before fixtures exist.
-async function playwrightSelection({root = process.cwd(), configFile = 'playwright.config.cjs', load = require} = {}) {
+async function playwrightSelection({root = process.cwd(), configFile = 'playwright.config.cjs', load = require, config: coverage = {}, snapshot = false} = {}) {
     const base = fs.realpathSync(root);
     const {configLoader, config: {defaultGrep}} = load('playwright/lib/common');
     const {projectUtils} = load('playwright/lib/runner');
     const config = await configLoader.loadConfigFromFile(path.resolve(base, configFile));
+    const override = validateConfig(coverage).tests?.playwright && playwrightSpecMatch({root: base, config: coverage});
+    const projects = [];
     const cache = new Map(), files = new Set(), required = new Set();
     for (const project of config.projects) {
-        const {grep, grepInvert} = project.project;
+        if (override) project.project.testMatch = override;
+        const {grep, grepInvert, name} = project.project;
+        const members = [];
+        projects.push({name, specs: members});
         for (const file of await projectUtils.collectFilesForProject(project, cache)) {
             const spec = checkedFile(base, file);
+            members.push(spec);
             files.add(spec);
             if (grep === defaultGrep && !grepInvert) required.add(spec);
         }
@@ -107,6 +113,7 @@ async function playwrightSelection({root = process.cwd(), configFile = 'playwrig
     if (!files.size) throw new NoSpecsError('playwright', [configFile]);
     const specs = [...files].sort();
     const selection = {schema: 1, runner: 'playwright', specs};
+    if (snapshot) selection.projects = projects;
     if (required.size !== files.size) selection.grepSpecs = specs.filter(file => !required.has(file));
     return selection;
 }
@@ -122,6 +129,17 @@ function checkSelection(selection, runner) {
     if (grepSpecs !== undefined && (runner !== 'playwright' || !Array.isArray(grepSpecs)
         || new Set(grepSpecs).size !== grepSpecs.length || grepSpecs.some(file => !selection.specs.includes(file)))) {
         throw new Error('Invalid Playwright grep selection');
+    }
+    if (selection.projects !== undefined) {
+        const union = new Set();
+        if (runner !== 'playwright' || !Array.isArray(selection.projects)) throw new Error('Invalid project selection');
+        for (const {name, specs} of selection.projects) {
+            if (typeof name !== 'string' || !Array.isArray(specs) || new Set(specs).size !== specs.length)
+                throw new Error('Invalid project selection');
+            specs.forEach(file => union.add(file));
+        }
+        if (union.size !== selection.specs.length || selection.specs.some(file => !union.has(file)))
+            throw new Error('Inconsistent project selection');
     }
     return selection;
 }
@@ -181,3 +199,5 @@ function selectionOutcome(selection, report, {root = process.cwd(), run, plan} =
 
 module.exports = {readConfig, validateConfig, vendorRoots, specPatterns, discoverSpecs, playwrightSpecMatch, playwrightSelection,
     NoSpecsError, readSelection, writeSelection, discoverForCommand, expectedSpecs, selectionOutcome};
+
+Object.assign(module.exports, require('./execution.cjs'));

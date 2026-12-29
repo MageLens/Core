@@ -1,0 +1,31 @@
+// Copyright (c)  MageLens
+// SPDX-License-Identifier: Elastic-2.0
+// License: see LICENSE in the repository root.
+
+const path = require('node:path');
+const {selectedSuite} = require('./index.cjs');
+const original = require(path.resolve('playwright.config.cjs'));
+const {projects} = selectedSuite(process.env.CORE_SELECTION, 'playwright');
+const resolve = file => path.resolve(file);
+const absolute = value => typeof value === 'string' && value.startsWith('.') ? resolve(value) : value;
+
+function restrict(config, index) {
+    const project = projects[index];
+    if (project?.name !== (config.name ?? original.name ?? '')) throw new Error('Playwright projects changed');
+    const testMatch = project.specs.map(file => new RegExp('^' + resolve(file).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$'));
+    return {...config, testMatch, testDir: resolve(config.testDir ?? original.testDir ?? '.'),
+        outputDir: resolve(config.outputDir ?? original.outputDir ?? 'test-results')};
+}
+
+if (projects.length !== (original.projects?.length ?? 1)) throw new Error('Playwright projects changed');
+const config = original.projects ? {...original, testDir: resolve(original.testDir ?? '.'), projects: original.projects.map(restrict)}
+    : restrict(original, 0);
+if (process.env.CORE_NATIVE_RESULTS) {
+    config.reporter = [['list'], ['junit'], [require.resolve('./native-reporter.cjs')]];
+} else if (Array.isArray(config.reporter)) {
+    config.reporter = config.reporter.map(([name, ...options]) => [absolute(name), ...options]);
+}
+for (const key of ['globalSetup', 'globalTeardown', 'tsconfig']) {
+    if (config[key]) config[key] = Array.isArray(config[key]) ? config[key].map(absolute) : absolute(config[key]);
+}
+module.exports = config;
