@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {createHash, randomUUID} = require('node:crypto');
 const {spawnSync} = require('node:child_process');
+const {parseArgs} = require('node:util');
 const loadRunner = require('node:module').createRequire(path.resolve('package.json'));
 const suite = require('../../browser-suite/v1/index.cjs');
 const {readConfig, checkRunner, discoverSpecs, playwrightSelection, discoverForCommand, readSelection,
@@ -111,9 +112,13 @@ function preparedSelection(file, run, results) {
     return selection;
 }
 
+function hasPreparedSelection(run) {
+    return !!(run?.selectionId || run?.selection);
+}
+
 function recordedOutcome(file, run, results) {
     // Archived raw report inputs predate prepared selections. They cannot launch a runner.
-    const selection = run.selectionId ? preparedSelection(file, run, results) : readSelection(file, run.runner);
+    const selection = hasPreparedSelection(run) ? preparedSelection(file, run, results) : readSelection(file, run.runner);
     return selectionOutcome(selection, results, selectionOptions(selection, run.id));
 }
 
@@ -159,6 +164,21 @@ function checkResults(selection, results, run, policy, directory) {
         throw new Error('The full ' + name + ' suite did not pass. Inspect ' + resultPath(selection.runner, directory));
 }
 
+// Playwright applies CLI filters before reporters see the configured grep plan.
+// Only forward execution and artifact options that cannot select a smaller suite.
+function checkPlaywrightArgs(args = []) {
+    const flag = {type: 'boolean'}, value = {type: 'string'};
+    try {
+        parseArgs({args, options: {
+            output: value, workers: {...value, short: 'j'}, retries: value, timeout: value, trace: value,
+            'global-timeout': value, 'max-failures': value, headed: flag, quiet: flag,
+            'fully-parallel': flag, 'fail-on-flaky-tests': flag, 'forbid-only': flag
+        }});
+    } catch (error) {
+        throw new Error('Invalid Playwright argument for a saved suite: ' + error.message);
+    }
+}
+
 function playwright(file, selection, {env, native, directory = 'coverage', args = [], load = loadRunner}) {
     const cli = load.resolve('@playwright/test/cli');
     const result = spawnSync(process.execPath, [cli, 'test', '--config', require.resolve('./playwright.config.cjs'), ...args], {
@@ -172,11 +192,12 @@ function playwright(file, selection, {env, native, directory = 'coverage', args 
 
 async function executeSuite(runner, file, options = {}) {
     const {native, directory = 'coverage', policy, cypress = {}, run} = options;
-    if (!native && !run?.selectionId && !run?.selection) throw new Error('Missing prepared selection');
+    if (!native && !hasPreparedSelection(run)) throw new Error('Missing prepared selection');
     const selection = native ? selectedSuite(file, runner) : preparedSelection(file, {...run, runner});
     const id = native ? selection.id : run.id;
     if (!id || (run?.runner && run.runner !== runner))
         throw new Error('Unexpected browser run');
+    if (runner === 'playwright') checkPlaywrightArgs(options.args);
     const output = resultPath(runner, directory);
     fs.rmSync(output, {force: true});
     if (runner === 'playwright') {

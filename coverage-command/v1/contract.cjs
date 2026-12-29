@@ -30,37 +30,59 @@ function windows(source) {
     return result;
 }
 
+function productionScript(file) {
+    if (/(?:^|\/)(?:node_modules|tests?|__tests__)(?:\/|$)|\.(?:test|spec)\./.test(file)) return false;
+    return /\.(?:[cm]?[jt]sx?|sh|bash)$/.test(file) || !path.extname(file);
+}
+
 function checkArchitecture(...roots) {
     const owners = new Map();
     const exact = new Map();
     function scan(root, files) {
         const current = new Map();
         for (const file of files) {
-            const source = fs.readFileSync(path.join(root, file), 'utf8');
+            const absolute = path.join(root, file);
+            if (!file || !productionScript(file) || !fs.lstatSync(absolute).isFile()) continue;
+            const source = fs.readFileSync(absolute, 'utf8');
+            if (!path.extname(file) && !file.startsWith('bin/') && !/^#!|^\s*(?:function\s+|\w+\s*\(\s*\)\s*\{)/m.test(source)) continue;
             const body = source.replace(/^\s*(?:\/\*[^]*?\*\/|\/\/[^\n]*|#[^\n]*)/gm, '').trim();
-            if (body && exact.has(body) && exact.get(body).root !== root)
-                throw new Error('Duplicate implementation in ' + file + ' and ' + exact.get(body).file);
-            if (body) exact.set(body, {root, file});
+            // Identical calls are the intended replacement for identical implementations.
+            const delegates = /^require\(['"]@magelens\/core\/[^'"]+['"]\)\.\w+\(\);?$/.test(body) ||
+                /^source "\$\(dirname "\$0"\)\/common"\s+dc "\$@"$/.test(body);
+            if (!delegates && body && exact.has(body) && exact.get(body).root !== root)
+                throw new Error('Duplicate implementation in ' + absolute + ' and ' + exact.get(body).absolute);
+            if (body) exact.set(body, {root, absolute});
             if (root !== __dirname) {
                 if (/\.collectFilesForProject\s*\(|\bcypress\.run\s*\(|\b(?:warmupPlaywright|cypressResults|playwrightResults|playwrightBrowser)\s*\(/.test(source))
                     throw new Error('Local runner implementation in ' + file);
-                if (/(?:^|\/)(?:run-coverage|install(?:\.sh)?)$/.test(file)) {
+                if (['bin/run-coverage', 'bin/install', 'install.sh'].includes(file) &&
+                    !(file === 'install.sh' && files.includes('bin/install'))) {
                     assert.match(source, /core_(?:coverage|installation)_command\b/, file);
                     assert.doesNotMatch(source, /\b(?:for\s+\w+\s+in\s+"\$@"|while\s+.*\$#)/, file);
                 }
             }
+            // Limit cross-adapter exceptions to the flat dependency mapping
+            // and SVG layout itself. Still compare every window against Core.
+            const region = file === 'bin/dependencies' ? source.match(/load_dependencies\(\)\s*\{[^]*?case "\$key" in\s+\w+/)
+                : file === 'bin/badges.cjs' ? source.match(/function renderBadge\([^]*?\n\}\s*function \w+\([^)]*\)\s*\{\s*if\s*\(/)
+                : null;
+            const separate = windows(region?.[0] ?? '');
             for (const key of windows(source)) {
-                if (owners.has(key)) throw new Error('Shared control flow in ' + path.join(root, file) + ' and ' + owners.get(key));
-                current.set(key, path.join(root, file));
+                const previous = owners.get(key);
+                const exception = separate.has(key) && root !== __dirname;
+                if (previous && !(exception && previous.exception && previous.file === file))
+                    throw new Error('Shared control flow in ' + absolute + ' and ' + previous.absolute);
+                if (!current.has(key) || !exception) current.set(key, {file, absolute, exception});
             }
         }
         for (const [key, owner] of current) owners.set(key, owner);
     }
-    scan(__dirname, ['../../browser-suite/v1/fixtures.cjs', '../../browser-suite/v1/index.cjs', '../../browser-suite/v1/results.cjs', 'command.sh', 'config.cjs', 'index.cjs', 'execution.cjs', 'playwright.config.cjs', 'cypress.config.cjs']);
+    const sources = ['.', '../../browser-suite/v1'].flatMap(directory =>
+        fs.readdirSync(path.join(__dirname, directory), {recursive: true}).map(file => path.join(directory, file)));
+    scan(__dirname, sources);
     for (const root of roots) {
         const files = execFileSync('git', ['ls-files', '-z'], {cwd: root, encoding: 'utf8'}).split('\0');
-        scan(root, files.filter(file => /^(?:install\.sh|bin\/(?:install|install-demo|install-coverage|common|finalize\.cjs|check-coverage-inputs\.cjs|adapter-arguments|run-coverage|run-(?:browser|playwright)\.cjs|test-suites\.cjs|project\.cjs|profile\.sh)|demo\/(?:(?:execute|discover)\.cjs|run\.sh)|playwright\/(?:support|reporter)\.cjs)$/.test(file))
-            .filter(file => !(file === 'install.sh' && files.includes('bin/install'))));
+        scan(root, files);
     }
 }
 

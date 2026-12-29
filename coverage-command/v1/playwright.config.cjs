@@ -20,9 +20,12 @@ function restrict(config, index) {
 if (projects.length !== (original.projects?.length ?? 1)) throw new Error('Playwright projects changed');
 const config = original.projects ? {...original, testDir: resolve(original.testDir ?? '.'), projects: original.projects.map(restrict)}
     : restrict(original, 0);
-if (config.webServer) {
-    const server = options => ({...options, cwd: resolve(options.cwd ?? '.')});
-    config.webServer = Array.isArray(config.webServer) ? config.webServer.map(server) : server(config.webServer);
+config.forbidOnly = true;
+if (config.shard?.total > 1) throw new Error('Cannot shard a saved Playwright suite');
+const server = options => ({...options, cwd: resolve(options.cwd ?? '.')});
+for (const scope of [config, ...(config.projects ?? [])]) {
+    if (!scope.webServer) continue;
+    scope.webServer = Array.isArray(scope.webServer) ? scope.webServer.map(server) : server(scope.webServer);
 }
 if (process.env.CORE_NATIVE_RESULTS) {
     config.reporter = [['list'], ['junit'], [require.resolve('./native-reporter.cjs')]];

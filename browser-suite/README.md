@@ -34,3 +34,5 @@ For results without a browser selection, `testOutcome(report, {requireDetails: t
 Use `browserIdentityFixture(annotation)` as an automatic fixture. Pass the context, fixture continuation, Playwright assertion function and an optional first-error callback to `observeApplicationErrors`. It observes existing and newly opened pages and removes its listeners during teardown.
 
 `withPlaywrightCoverage(context, baseURL, use, options)` sets the current run cookie and optional `attempt` cookie. Supply a serializable `publisher(binding)` that installs a document flush function at `window[binding + '_flush']` and sends snapshots with `id` and `coverage`. Adapters with incremental packets supply `receive(snapshots, payload)`. Optional `initialize`, `beforeMerge`, `onCollected` and `onError` callbacks preserve framework evidence and publication rules. A failed transfer during page close remains visible as `flushFailed` even if the final transfer succeeds.
+
+Use `registerCypressWarmup()` in the dedicated warm-up spec. Set `requireModules: true` on `installCypressWarmup` for pages that must finish loading RequireJS modules before collection.
