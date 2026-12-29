@@ -10,7 +10,7 @@ _core_command_error() {
 }
 
 core_validate_runner() {
-    [[ $1 == cypress || $1 == playwright ]] || _core_command_error "Invalid saved runner selection: $1"
+    [[ $1 == cypress || $1 == playwright ]] || _core_command_error "Unknown browser runner: $1"
 }
 
 core_install_options() {
@@ -21,7 +21,7 @@ core_install_options() {
         shift
         case "$option" in
             --help|-h)
-                if declare -F core_usage >/dev/null; then core_usage
+                if declare -F adapter_usage >/dev/null; then adapter_usage
                 else printf '%s\n' 'Install [--demo|--application] [--cypress|--playwright]'; fi
                 CORE_HELP=1
                 return 0 ;;
@@ -50,9 +50,9 @@ core_install_options() {
             *)
                 if [[ $option != -* && " $flags " == *' domain '* && -z $CORE_DOMAIN ]]; then
                     CORE_DOMAIN=$option
-                elif declare -F core_adapter_option >/dev/null && [[ $option == -* ]]; then
+                elif declare -F adapter_option >/dev/null && [[ $option == -* ]]; then
                     CORE_CONSUMED=0
-                    core_adapter_option "$option" "$@" || return 1
+                    adapter_option "$option" "$@" || return 1
                     shift "$CORE_CONSUMED"
                 else
                     _core_command_error "Unknown installer option: $option. Use --help."
@@ -75,7 +75,7 @@ core_coverage_options() {
     for option in "$@"; do
         case "$option" in
             --help|-h)
-                if declare -F core_usage >/dev/null; then core_usage; CORE_HELP=1; return 0; fi
+                if declare -F adapter_usage >/dev/null; then adapter_usage; CORE_HELP=1; return 0; fi
                 printf '%s\n' 'Usage: run-coverage [options]' '  --runner=cypress|playwright  Assert the installed browser runner'
                 [[ " $flags " != *' start '* ]] || printf '%s\n' '  --start           Start stopped services'
                 [[ " $flags " != *' refresh-cache '* ]] || printf '%s\n' '  --refresh-cache   Refresh application caches'
@@ -125,6 +125,9 @@ _core_valid_profile() {
 # Commit the new selection only after installation succeeds, under the workflow lock.
 core_save_profile() {
     local file=$1 kind=$2 runner=$3 session=$4 target=$5 temporary
+    [[ ${6:-} != *
+PY\n'* && ${6:-} != *
+PY\r'* ]] || return 1
     if ! _core_valid_profile "$kind" "$runner" "$session" "$target" || [[ -L "$file" || -d "$file" ]]; then
         _core_command_error 'Invalid installation profile or target.'
         return 1
@@ -235,7 +238,9 @@ _core_run_locked() {
     fi
     "$2" || return 1
     if [[ "$CORE_SESSION" == managed ]]; then
-        "$3" || return $?
+        "$3"
+        local status=$?
+        (( status == 0 )) || return "$status"
     fi
     "$4" "$CORE_SESSION"
 }
@@ -243,15 +248,16 @@ _core_run_locked() {
 core_coverage_command() {
     core_coverage_options "${@:6}" || return 1
     (( ! CORE_HELP )) || return 0
-    if [[ -n ${CORE_INSTALLED_RUNNER:-} ]]; then
-        core_assert_runner "$CORE_INSTALLED_RUNNER" "${CORE_REMEDY:-}" || return 1
+    if ! core_read_profile "$1" "${CORE_EXPECTED_KIND:-}" "${CORE_EXPECTED_TARGET:-}" "${CORE_PROFILE_FORMAT:-}"; then
+        if [[ -n ${CORE_INSTALLED_RUNNER:-} ]]; then core_assert_runner "$CORE_INSTALLED_RUNNER" "${CORE_REMEDY:-}" || return 1; fi
+        if declare -F adapter_missing_profile >/dev/null; then adapter_missing_profile; fi
+        return 1
     fi
-    core_read_profile "$1" "${CORE_EXPECTED_KIND:-}" "${CORE_EXPECTED_TARGET:-}" "${CORE_PROFILE_FORMAT:-}" || return 1
     if [[ ${CORE_INSTALLED_RUNNER:-$CORE_RUNNER} != "$CORE_RUNNER" || ${CORE_EXPECTED_SESSION:-$CORE_SESSION} != "$CORE_SESSION" ]]; then
         _core_command_error "Installation profile conflict. ${CORE_REMEDY:-Rerun ./install.sh.}"
         return 1
     fi
-    if declare -F core_profile_settings >/dev/null; then core_profile_settings || return 1; fi
+    if declare -F adapter_profile_settings >/dev/null; then adapter_profile_settings || return 1; fi
     if [[ $CORE_SESSION == managed ]]; then
         core_assert_runner "$CORE_RUNNER" "${CORE_REMEDY:-}" || return 1
     fi
@@ -325,7 +331,8 @@ core_release_reservation() {
 # profiles. Once a profile exists it owns runner selection.
 core_saved_runner() {
     local legacy=${2:-} requested=${3:-}
-    if [[ -f $1 && $(head -c 2 "$1") == '1 ' && $(wc -l < "$1") -gt 1 ]]; then
+    if [[ -L $1 ]]; then _core_command_error 'Invalid installation profile.'; return 1; fi
+    if [[ -f $1 && -f .runtime/installed && $(wc -l < "$1") -gt 1 ]]; then
         core_read_profile "$1" '' "$(pwd -P)" || return 1
         if [[ ${legacy:-$CORE_RUNNER} != "$CORE_RUNNER" || ${requested:-$CORE_RUNNER} != "$CORE_RUNNER" ]]; then
             _core_command_error 'Installation profile conflict. Rerun ./install.sh.'
@@ -334,5 +341,5 @@ core_saved_runner() {
     else
         CORE_RUNNER=${requested:-${legacy:-cypress}}
     fi
-    core_validate_runner "$CORE_RUNNER"
+    core_validate_runner "$CORE_RUNNER" || return 1
 }

@@ -208,3 +208,46 @@ execute() { [[ -s selection ]] && echo replaced > report; }
         assert.deepEqual(JSON.parse(f.read('selection')), {schema: 1, runner, specs: [spec]});
     });
 }
+
+test('argument order, capabilities and installer defaults are shared by both process modes', t => {
+    const f = workspace(t);
+    for (const parse of ['core_coverage_options', 'core_install_options']) {
+        for (const [args, status] of [[['--invalid', '--help'], 1], [['--help', '--invalid'], 0]]) {
+            const result = f.run(parse + ' "$@"', args, {PATH: f.cwd});
+            assert.equal(result.status, status);
+        }
+    }
+    const parse = 'CORE_INSTALL_FLAGS="demo runner playwright domain project-name container-only"; ' +
+        'CORE_DEFAULT_RUNNER=playwright; core_install_options "$@"; echo "$CORE_RUNNER $CORE_KIND $CORE_PROJECT $CORE_DOMAIN"';
+    assert.equal(f.run(parse, ['--container-only', '--project-name', 'shop', 'example.test']).stdout, 'playwright application shop example.test\n');
+    assert.equal(f.run(parse, ['--runner=cypress', '--demo']).stdout.trim(), 'cypress demo');
+    assert.equal(f.run(parse, ['--runner=cypress', '--playwright']).status, 1);
+    assert.equal(f.run(parse, ['--application']).status, 1);
+});
+
+test('current process rejects changed adapter state, preserves another owner and releases after TERM', t => {
+    const f = workspace(t);
+    f.save();
+    const current = 'CORE_WORKFLOW_PROCESS=current\n';
+    fs.mkdirSync(path.join(f.cwd, '.runtime'));
+    const changed = f.run(hooks + current + 'CORE_INITIAL_STATE=$(core_installation_state)\necho changed > .runtime/installed\n' + command);
+    assert.equal(changed.status, 1);
+    assert.match(changed.stderr, /Installation changed/);
+    assert.ok(!f.exists('lock') && !f.exists('calls'));
+    const stopped = f.run(hooks + current + 'execute() { trap "exit 143" TERM; kill -TERM $$; }\n' + command);
+    assert.equal(stopped.status, 143);
+    assert.equal(f.exists('lock'), false);
+    const lost = f.run('core_acquire_workflow_lock lock; mv lock previous; mkdir lock; core_release_workflow_lock');
+    assert.equal(lost.status, 1);
+    assert.ok(f.exists('lock'));
+});
+
+test('extended settings and target travel together through a locked external session', t => {
+    const f = workspace(t);
+    const result = f.run(hooks + 'CORE_WORKFLOW_PROCESS=current CORE_PROFILE_FORMAT=extended\n' +
+        'core_save_profile profile application cypress external "$PWD" "v2 server"\n' +
+        'adapter_profile_settings() { [[ $CORE_SETTINGS == "v2 server" ]]; }\n' + command);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(f.read('calls'), 'check\napplication cypress external\n');
+    assert.equal(f.exists('lock'), false);
+});

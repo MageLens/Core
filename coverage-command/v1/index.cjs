@@ -110,7 +110,7 @@ async function playwrightSelection({root = process.cwd(), configFile = 'playwrig
             if (grep === defaultGrep && !grepInvert) required.add(spec);
         }
     }
-    if (!files.size) throw new NoSpecsError('playwright', [configFile]);
+    if (!files.size) throw new NoSpecsError('playwright', coverage.tests?.playwright ?? [configFile]);
     const specs = [...files].sort();
     const selection = {schema: 1, runner: 'playwright', specs};
     if (snapshot) selection.projects = projects;
@@ -197,7 +197,7 @@ function selectionOutcome(selection, report, {root = process.cwd(), run, plan} =
     return testOutcome({...report, specs: executed}, {expectedSpecs: expected.map(absolute)});
 }
 
-module.exports = {readConfig, validateConfig, vendorRoots, specPatterns, discoverSpecs, playwrightSpecMatch, playwrightSelection,
+module.exports = {readConfig, validateConfig, vendorRoots, specPatterns, checkRunner, discoverSpecs, playwrightSpecMatch, playwrightSelection,
     NoSpecsError, readSelection, writeSelection, discoverForCommand, expectedSpecs, selectionOutcome};
 
 Object.assign(module.exports, require('./execution.cjs'));

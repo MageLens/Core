@@ -45,6 +45,8 @@
     "./browser-suite/v1": "./browser-suite/v1/index.cjs",
     "./browser-suite/v1/browser": "./browser-suite/v1/browser.cjs",
     "./compose-project/v1": "./compose-project/v1/index.sh",
+    "./coverage-command/v1/config": "./coverage-command/v1/config.cjs",
+    "./coverage-command/v1/contract": "./coverage-command/v1/contract.cjs",
     "./coverage-command/v1": "./coverage-command/v1/index.cjs",
     "./coverage-command/v1/command.sh": "./coverage-command/v1/command.sh",
     "./environment-adapter/v1": "./environment-adapter/v1/index.cjs",
@@ -85,6 +87,7 @@
     }
   },
   "devDependencies": {
+    "@playwright/test": "1.66.1",
     "istanbul-lib-coverage": "3.2.2"
   }
 }

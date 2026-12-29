@@ -88,16 +88,32 @@ function reporter({annotation, publicationError, directory = 'coverage', runId} 
     };
 }
 
+function requireRun(results, run) {
+    if (!run || results.run !== run) throw new Error('Browser test results belong to a different coverage run');
+}
+
+function preparedSelection(file, run, results) {
+    if (results) requireRun(results, run.id);
+    const selection = selectedSuite(file, run.runner);
+    if ((run.selectionId && run.selectionId !== selection.id) ||
+        (run.selection && JSON.stringify(run.selection) !== JSON.stringify(selection)) ||
+        (run.specs && JSON.stringify(run.specs) !== JSON.stringify(selection.specs))) {
+        throw new Error('Test inventory changed during the run');
+    }
+    return selection;
+}
+
 function checkResults(selection, results, run, policy, directory) {
+    requireRun(results, run);
     const options = selectionOptions(selection, run, directory);
     const name = selection.runner === 'cypress' ? 'Cypress' : 'Playwright';
-    if (results.run !== run || results.runner !== selection.runner ||
+    if (results.runner !== selection.runner ||
         !suite.suitePassed(results, expectedSpecs(selection, options), policy))
         throw new Error('The full ' + name + ' suite did not pass. Inspect ' + resultPath(selection.runner, directory));
 }
 
-function playwright(file, selection, {env, native, directory, args = []}) {
-    const cli = loadRunner.resolve('@playwright/test/cli');
+function playwright(file, selection, {env, native, directory, args = [], load = loadRunner}) {
+    const cli = load.resolve('@playwright/test/cli');
     const result = spawnSync(process.execPath, [cli, 'test', '--config', require.resolve('./playwright.config.cjs'), ...args], {
         stdio: 'inherit',
         env: {...process.env, ...env, CORE_SELECTION: path.resolve(file), CORE_FILTERED: selection.grepSpecs ? '1' : '0',
@@ -109,9 +125,9 @@ function playwright(file, selection, {env, native, directory, args = []}) {
 
 async function executeSuite(runner, file, options = {}) {
     const {native, directory = 'coverage', policy, cypress = {}, run} = options;
-    const selection = selectedSuite(file, runner);
+    const selection = native ? selectedSuite(file, runner) : preparedSelection(file, {...run, runner});
     const id = native ? selection.id : run.id;
-    if (!id || (run?.runner && run.runner !== runner) || (run?.selection && run.selection.id !== selection.id))
+    if (!id || (run?.runner && run.runner !== runner))
         throw new Error('Unexpected browser run');
     const output = resultPath(runner, directory);
     fs.rmSync(output, {force: true});
@@ -127,9 +143,9 @@ async function executeSuite(runner, file, options = {}) {
     checkResults(selection, read(output), id, policy, directory);
 }
 
-async function run(runner, {argv = process.argv.slice(2), warmup, policy, env, runnerUi} = {}) {
+async function run(runner, {argv = process.argv.slice(2), warmup, policy, env, runnerUi, load = loadRunner} = {}) {
     const run = read('coverage/run.json');
-    const projectFixtures = read('coverage/project-fixtures.json');
+    const projectFixtures = argv.includes('--warmup') || runner === 'cypress' ? read('coverage/project-fixtures.json') : undefined;
     const cypress = runnerUi ? {runnerUi: runnerUi(run)} : {};
     if (argv.includes('--warmup')) {
         const output = 'coverage/warmup-results.json';
@@ -152,7 +168,7 @@ async function run(runner, {argv = process.argv.slice(2), warmup, policy, env, r
     const [option, file] = argv;
     if (option !== '--selection' || argv.length !== 2) throw new Error('Expected --selection FILE');
     cypress.expose = {warmup: false, coverageRun: run.id, projectFixtures};
-    await executeSuite(runner, file, {run, policy, cypress, env});
+    await executeSuite(runner, file, {run, policy, cypress, env, load});
 }
 
 function runBrowser(runner, options) {
@@ -163,4 +179,4 @@ function runBrowser(runner, options) {
 }
 
 module.exports = {nativeSelection, selectedSuite, discoverSuite, executeSuite, runBrowser, reporter, selectionOptions,
-    checkResults, cypressExcludes};
+    checkResults, preparedSelection, cypressExcludes};
