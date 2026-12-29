@@ -104,12 +104,15 @@ async function playwrightSelection({root = process.cwd(), configFile = 'playwrig
         if (ignored.length) project.project.testIgnore = [].concat(project.project.testIgnore || [], ignored);
         const {grep, grepInvert, name} = project.project;
         const members = [];
-        projects.push({name, specs: members});
+        const filtered = grep !== defaultGrep || !!grepInvert;
+        const entry = {name, specs: members};
+        if (filtered) entry.filtered = true;
+        projects.push(entry);
         for (const file of await projectUtils.collectFilesForProject(project, cache)) {
             const spec = checkedFile(base, file);
             members.push(spec);
             files.add(spec);
-            if (grep === defaultGrep && !grepInvert) required.add(spec);
+            if (!filtered) required.add(spec);
         }
         members.sort();
     }
@@ -117,7 +120,9 @@ async function playwrightSelection({root = process.cwd(), configFile = 'playwrig
     const specs = [...files].sort();
     const selection = {schema: 1, runner: 'playwright', specs};
     if (snapshot) selection.projects = projects;
-    if (required.size !== files.size) selection.grepSpecs = specs.filter(file => !required.has(file));
+    // A project may filter a shared file even when the file union cannot shrink.
+    if (required.size !== files.size || (snapshot && projects.some(project => project.filtered)))
+        selection.grepSpecs = specs.filter(file => !required.has(file));
     return selection;
 }
 
@@ -136,8 +141,9 @@ function checkSelection(selection, runner) {
     if (selection.projects !== undefined) {
         const union = new Set();
         if (runner !== 'playwright' || !Array.isArray(selection.projects)) throw new Error('Invalid project selection');
-        for (const {name, specs} of selection.projects) {
-            if (typeof name !== 'string' || !Array.isArray(specs) || new Set(specs).size !== specs.length)
+        for (const {name, specs, filtered} of selection.projects) {
+            if (typeof name !== 'string' || !Array.isArray(specs) || new Set(specs).size !== specs.length ||
+                (filtered !== undefined && typeof filtered !== 'boolean'))
                 throw new Error('Invalid project selection');
             specs.forEach(file => union.add(file));
         }
@@ -169,7 +175,19 @@ async function discoverForCommand(file, discover) {
     }
 }
 
-function expectedSpecs(selection, {root = process.cwd(), run, plan} = {}) {
+function checkProjects(expected, actual, allowFiltering = false) {
+    if (!Array.isArray(actual) || actual.length !== expected.length)
+        throw new Error('Playwright project inventory changed');
+    for (const [index, project] of expected.entries()) {
+        const entry = actual[index];
+        const remaining = new Set(project.specs);
+        if (entry?.name !== project.name || !Array.isArray(entry.specs) ||
+            entry.specs.some(file => !remaining.delete(file)) || (remaining.size && !(allowFiltering && project.filtered)))
+            throw new Error('Playwright project inventory changed: ' + project.name);
+    }
+}
+
+function expectedSpecs(selection, {root = process.cwd(), run, plan, report} = {}) {
     checkSelection(selection, selection.runner);
     const {runner, specs, grepSpecs} = selection;
     root = path.resolve(root);
@@ -184,16 +202,22 @@ function expectedSpecs(selection, {root = process.cwd(), run, plan} = {}) {
             if (!filtered.has(file)) throw new Error('Missing unfiltered Playwright spec: ' + file);
             checkedFile(root, file);
         }
-        return plan.specs;
+        if (selection.projects) checkProjects(selection.projects, plan.projects, true);
     }
-    return specs;
+    const expected = grepSpecs !== undefined ? plan : selection;
+    if (selection.projects && report) {
+        checkProjects(expected.projects, report.projects);
+        const memberships = expected.projects.reduce((sum, project) => sum + project.specs.length, 0);
+        if (report.totalTests < memberships) throw new Error('Playwright project counts exceed test results');
+    }
+    return expected.specs;
 }
 
 function selectionOutcome(selection, report, {root = process.cwd(), run, plan} = {}) {
     const {runner} = selection;
     if (runner !== report.runner) throw new Error('Unexpected browser runner');
     if (run !== undefined && report.run !== run) throw new Error('Unexpected browser run');
-    const expected = expectedSpecs(selection, {root, run, plan});
+    const expected = expectedSpecs(selection, {root, run, plan, report});
     const absolute = file => typeof file === 'string' ? path.resolve(root, file) : file;
     const executed = report.specs?.map(spec => runner === 'cypress'
         ? {...spec, path: absolute(spec?.path)} : absolute(spec));

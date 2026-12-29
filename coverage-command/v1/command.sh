@@ -259,9 +259,7 @@ core_coverage_command() {
         return 1
     fi
     if declare -F adapter_profile_settings >/dev/null; then adapter_profile_settings || return 1; fi
-    if [[ $CORE_SESSION == managed ]]; then
-        core_assert_runner "$CORE_RUNNER" "${CORE_REMEDY:-}" || return 1
-    fi
+    core_assert_runner "$CORE_RUNNER" "${CORE_REMEDY:-}" || return 1
     if [[ ${CORE_WORKFLOW_PROCESS:-} == current ]]; then
         # The adapter's EXIT and signal handlers must run in the process owning
         # the lock. Never put execution in an if/|| context (Bash disables -e).
@@ -318,10 +316,12 @@ core_store_options() {
 }
 
 core_reserve_workflow() {
+    local lock=$2/workflow.lock
+    [[ "$lock" == /* ]] || lock="$PWD/$lock"
     [[ ! -L $1/.runtime ]] || { _core_command_error 'Invalid installation directory.'; return 1; }
     mkdir -p "$1/.runtime" || return 1
-    mkdir "$2/workflow.lock" || return 1
-    ln -s "$2/workflow.lock" "$1/.runtime/" || _core_command_error 'Another install or coverage workflow owns this workspace.'
+    mkdir "$lock" || return 1
+    ln -s "$lock" "$1/.runtime/" || _core_command_error 'Another install or coverage workflow owns this workspace.'
 }
 
 core_owns_workflow() {

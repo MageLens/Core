@@ -9,12 +9,13 @@ const {spawnSync} = require('node:child_process');
 const loadRunner = require('node:module').createRequire(path.resolve('package.json'));
 const suite = require('../../browser-suite/v1/index.cjs');
 const {readConfig, discoverSpecs, playwrightSelection, discoverForCommand, readSelection,
-    writeSelection, expectedSpecs} = require('./index.cjs');
+    writeSelection, expectedSpecs, selectionOutcome} = require('./index.cjs');
 
 const configPath = runner => path.resolve(runner + '.config.cjs');
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 const write = (file, value) => fs.writeFileSync(file, JSON.stringify(value, null, 2));
 const resultPath = (runner, directory = 'coverage') => path.join(directory, runner + '-results.json');
+const planPath = (directory = 'coverage') => path.join(directory, 'playwright-selection.json');
 const cypressExcludes = ['*.hot-update.js'];
 
 function nativeSelection(runner, {config = readConfig(), exclude = [], load = require} = {}) {
@@ -49,34 +50,41 @@ function discoverSuite(runner, file, options) {
     });
 }
 
-function selectedSuite(file, runner) {
+function selectedSuite(file, runner, id) {
     if (!file) throw new Error('Missing browser spec selection');
     const selection = readSelection(file, runner);
-    if (!selection.id || (runner === 'playwright' && !selection.projects) || selection.digest !== fingerprint(selection))
+    if (!selection.id || (id && id !== selection.id) || (runner === 'playwright' && !selection.projects) || selection.digest !== fingerprint(selection))
         throw new Error('Invalid or stale browser spec selection');
     return selection;
 }
 
 function selectionOptions(selection, run, directory = 'coverage') {
-    const plan = selection.grepSpecs ? readSelection(path.join(directory, 'playwright-selection.json'), 'playwright') : undefined;
+    const plan = selection.grepSpecs ? readSelection(planPath(directory), 'playwright') : undefined;
     return {run, plan};
 }
 
 function reporter({annotation, publicationError, directory = 'coverage', runId} = {}) {
     return class CoverageReporter {
         run() { return runId ?? read(path.join(directory, 'run.json')).id; }
-        onBegin(_config, suite) {
+        onBegin(config, suite) {
             this.tests = suite.allTests();
+            // Use project identity and configuration order, since names can repeat.
+            // A selected project with no grep matches has no suite in Playwright.
+            const files = new Map(suite.suites.map(project => [project.project(), project.suites.map(file =>
+                path.relative(process.cwd(), file.location.file).split(path.sep).join('/'))]));
+            this.projects = config.projects
+                .filter(project => config.filteredProjects.includes(project) || files.has(project))
+                .map(project => ({name: project.name, specs: [...new Set(files.get(project))].sort()}));
             if (process.env.CORE_FILTERED === '1') {
-                const specs = [...new Set(suite.suites.flatMap(project => project.suites.map(file =>
-                    path.relative(process.cwd(), file.location.file).split(path.sep).join('/'))))].sort();
-                writeSelection(path.join(directory, 'playwright-selection.json'),
-                    {schema: 1, runner: 'playwright', run: this.run(), specs});
+                const specs = [...new Set(this.projects.flatMap(project => project.specs))].sort();
+                writeSelection(planPath(directory),
+                    {schema: 1, runner: 'playwright', run: this.run(), specs, projects: this.projects});
             }
         }
         onEnd(result) {
             const tests = this.tests || [];
             const report = suite.playwrightResults(this.run(), result.status, tests, {annotation, useOutcome: true});
+            report.projects = this.projects;
             report.message = publicationError?.(tests);
             if (report.message && report.status === 'passed') report.status = 'failed';
             write(resultPath('playwright', directory), report);
@@ -103,20 +111,26 @@ function preparedSelection(file, run, results) {
     return selection;
 }
 
+function recordedOutcome(file, run, results) {
+    // Archived raw report inputs predate prepared selections. They cannot launch a runner.
+    const selection = run.selectionId ? preparedSelection(file, run, results) : readSelection(file, run.runner);
+    return selectionOutcome(selection, results, selectionOptions(selection, run.id));
+}
+
 function checkResults(selection, results, run, policy, directory) {
     requireRun(results, run);
     const options = selectionOptions(selection, run, directory);
     const name = selection.runner === 'cypress' ? 'Cypress' : 'Playwright';
     if (results.runner !== selection.runner ||
-        !suite.suitePassed(results, expectedSpecs(selection, options), policy))
+        !suite.suitePassed(results, expectedSpecs(selection, {...options, report: results}), policy))
         throw new Error('The full ' + name + ' suite did not pass. Inspect ' + resultPath(selection.runner, directory));
 }
 
-function playwright(file, selection, {env, native, directory, args = [], load = loadRunner}) {
+function playwright(file, selection, {env, native, directory = 'coverage', args = [], load = loadRunner}) {
     const cli = load.resolve('@playwright/test/cli');
     const result = spawnSync(process.execPath, [cli, 'test', '--config', require.resolve('./playwright.config.cjs'), ...args], {
         stdio: 'inherit',
-        env: {...process.env, ...env, CORE_SELECTION: path.resolve(file), CORE_FILTERED: selection.grepSpecs ? '1' : '0',
+        env: {...process.env, ...env, CORE_SELECTION: path.resolve(file), CORE_SELECTION_ID: selection.id, CORE_FILTERED: selection.grepSpecs ? '1' : '0',
             CORE_NATIVE_RESULTS: native ? path.resolve(directory) : ''}
     });
     if (result.error) throw result.error;
@@ -125,6 +139,7 @@ function playwright(file, selection, {env, native, directory, args = [], load = 
 
 async function executeSuite(runner, file, options = {}) {
     const {native, directory = 'coverage', policy, cypress = {}, run} = options;
+    if (!native && !run?.selectionId && !run?.selection) throw new Error('Missing prepared selection');
     const selection = native ? selectedSuite(file, runner) : preparedSelection(file, {...run, runner});
     const id = native ? selection.id : run.id;
     if (!id || (run?.runner && run.runner !== runner))
@@ -132,9 +147,12 @@ async function executeSuite(runner, file, options = {}) {
     const output = resultPath(runner, directory);
     fs.rmSync(output, {force: true});
     if (runner === 'playwright') {
+        if (selection.grepSpecs) fs.rmSync(planPath(directory), {force: true});
         playwright(file, selection, options);
     } else {
         loadRunner('@magelens/core/browser-runner/v1').verifyInstalled();
+        process.env.CORE_PROJECT_ROOT = process.cwd();
+        process.env.CORE_SELECTION_ID = selection.id;
         process.env.CORE_SELECTION = path.resolve(file);
         const results = await loadRunner('cypress').run({...cypress, configFile: require.resolve('./cypress.config.cjs'),
             browser: 'chrome-for-testing', headed: true});
@@ -144,13 +162,13 @@ async function executeSuite(runner, file, options = {}) {
 }
 
 async function run(runner, {argv = process.argv.slice(2), warmup, policy, env, runnerUi, load = loadRunner} = {}) {
-    const run = read('coverage/run.json');
+    const run = runner === 'playwright' && argv.includes('--warmup') ? undefined : read('coverage/run.json');
     const projectFixtures = argv.includes('--warmup') || runner === 'cypress' ? read('coverage/project-fixtures.json') : undefined;
     const cypress = runnerUi ? {runnerUi: runnerUi(run)} : {};
     if (argv.includes('--warmup')) {
         const output = 'coverage/warmup-results.json';
         if (runner === 'playwright') {
-            const report = await suite.warmupPlaywright({chromium: loadRunner('@playwright/test').chromium,
+            const report = await suite.warmupPlaywright({chromium: load('@playwright/test').chromium,
                 baseURL: process.env.PLAYWRIGHT_BASE_URL || process.env.CYPRESS_BASE_URL, projectFixtures, ...warmup});
             write(output, {...report, ...warmup?.evidence?.()});
             return;
@@ -179,4 +197,4 @@ function runBrowser(runner, options) {
 }
 
 module.exports = {nativeSelection, selectedSuite, discoverSuite, executeSuite, runBrowser, reporter, selectionOptions,
-    checkResults, preparedSelection, cypressExcludes};
+    checkResults, preparedSelection, recordedOutcome, cypressExcludes};

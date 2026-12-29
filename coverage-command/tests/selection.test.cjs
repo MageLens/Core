@@ -148,6 +148,24 @@ test('rejects unsafe and malformed globs, symlinks and non-spec files', t => {
     }
 });
 
+test('Playwright validates shared files in each project against both discovery and the filtered plan', t => {
+    const {root} = workspace(t);
+    const shared = 'shared.spec.js';
+    const a = {name: 'a', specs: [shared]}, b = {name: 'b', specs: [shared]};
+    const selection = {schema: 1, runner: 'playwright', specs: [shared], grepSpecs: [], projects: [a, {...b, filtered: true}]};
+    const plan = {schema: 1, runner: 'playwright', run: 'new', specs: [shared], projects: [a, {...b, specs: []}]};
+    const report = {...plan, status: 'passed', totalTests: 1, totalPassed: 1, totalFailed: 0,
+        totalPending: 0, totalSkipped: 0, tests: [{status: 'passed'}]};
+    const check = (projects, planned = plan.projects) => selectionOutcome(selection, {...report, projects},
+        {root, run: 'new', plan: {...plan, projects: planned}});
+    assert.equal(check(plan.projects).status, 'passed');
+    assert.throws(() => check(undefined), /Playwright project/);
+    assert.throws(() => check([a, b]), /Playwright project/);
+    const swapped = [{...a, specs: []}, b];
+    assert.throws(() => check(swapped, swapped), /Playwright project/);
+    assert.throws(() => check([a, b], [a, b]), /project counts/);
+});
+
 test('Playwright only permits a current plan to omit files subject to grep in every project', async t => {
     const {root, write} = workspace(t);
     const shared = 'shared.spec.ts', other = '.hidden/other.spec.js';

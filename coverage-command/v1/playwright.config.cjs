@@ -5,7 +5,7 @@
 const path = require('node:path');
 const {selectedSuite} = require('./index.cjs');
 const original = require(path.resolve('playwright.config.cjs'));
-const {projects} = selectedSuite(process.env.CORE_SELECTION, 'playwright');
+const {projects} = selectedSuite(process.env.CORE_SELECTION, 'playwright', process.env.CORE_SELECTION_ID);
 const resolve = file => path.resolve(file);
 const absolute = value => typeof value === 'string' && value.startsWith('.') ? resolve(value) : value;
 
@@ -20,6 +20,10 @@ function restrict(config, index) {
 if (projects.length !== (original.projects?.length ?? 1)) throw new Error('Playwright projects changed');
 const config = original.projects ? {...original, testDir: resolve(original.testDir ?? '.'), projects: original.projects.map(restrict)}
     : restrict(original, 0);
+if (config.webServer) {
+    const server = options => ({...options, cwd: resolve(options.cwd ?? '.')});
+    config.webServer = Array.isArray(config.webServer) ? config.webServer.map(server) : server(config.webServer);
+}
 if (process.env.CORE_NATIVE_RESULTS) {
     config.reporter = [['list'], ['junit'], [require.resolve('./native-reporter.cjs')]];
 } else if (Array.isArray(config.reporter)) {

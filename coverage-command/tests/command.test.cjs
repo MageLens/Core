@@ -150,10 +150,14 @@ execute() { echo "$discover $run $1"; }
     assert.equal(result.stdout, 'workspace unique-456 managed\n');
 });
 
-test('only an explicitly external application skips discovery', t => {
+test('external applications skip discovery but still assert the installed runner before preflight', t => {
     const f = workspace(t);
     f.save('application', 'cypress', 'external');
-    assert.equal(f.run(hooks + command).status, 0);
+    const mismatch = f.run(hooks + command, ['--runner=playwright']);
+    assert.equal(mismatch.status, 1);
+    assert.match(mismatch.stderr, /not installed/);
+    assert.equal(f.exists('calls'), false);
+    assert.equal(f.run(hooks + command, ['--runner=cypress']).status, 0);
     assert.equal(f.read('calls'), 'check\napplication cypress external\n');
 });
 
@@ -269,6 +273,10 @@ core_reserve_workflow "$PWD" session
 core_reserved_coverage "$PWD" session playwright true true --runner=cypress`);
     assert.equal(reserved.status, 1);
     assert.match(reserved.stderr, /not installed/);
-    assert.equal(f.run('core_release_reservation "$PWD" session').status, 0);
-    assert.equal(f.exists('.runtime/workflow.lock'), false);
+    const owned = f.run(`core_owns_workflow "$PWD" session
+core_reserved_coverage "$PWD" session playwright true true --runner=playwright
+core_release_reservation "$PWD" session`);
+    assert.equal(owned.status, 0, owned.stderr);
+    assert.equal(fs.lstatSync(path.join(f.cwd, '.runtime/workflow.lock'), {throwIfNoEntry: false}), undefined);
+    assert.equal(f.run('core_lock_checkout "$PWD"').status, 0);
 });

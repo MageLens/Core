@@ -4,4 +4,4 @@
 
 const {reporter, selectedSuite} = require('./index.cjs');
 module.exports = reporter({directory: process.env.CORE_NATIVE_RESULTS,
-    runId: selectedSuite(process.env.CORE_SELECTION, 'playwright').id});
+    runId: selectedSuite(process.env.CORE_SELECTION, 'playwright', process.env.CORE_SELECTION_ID).id});

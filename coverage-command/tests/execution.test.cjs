@@ -8,6 +8,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const {spawnSync} = require('node:child_process');
 const api = require.resolve('@magelens/core/coverage-command/v1');
+const cli = path.resolve(path.dirname(require.resolve('playwright/package.json')), require('playwright/package.json').bin.playwright);
 
 function workspace(t) {
     const cwd = fs.mkdtempSync(path.join(__dirname, 'suite [1] '));
@@ -20,11 +21,15 @@ function workspace(t) {
         assert.equal(result.status, code, result.stderr + result.stdout);
         return result;
     }
-    return {cwd, write, run};
+    function execute(args = [], code = 0) {
+        return run(`api.executeSuite('playwright','selection',{native:true,directory:'.',
+            args:${JSON.stringify(args)},load:{resolve:()=>${JSON.stringify(cli)}}})`, code);
+    }
+    return {cwd, write, run, execute};
 }
 
 test('Playwright only evaluates selected project members and preserves grep and grepInvert', t => {
-    const {cwd, run, write} = workspace(t);
+    const {cwd, run, write, execute} = workspace(t);
     write('playwright.config.cjs', `module.exports = {workers:1, projects:[
         {name:'a', testMatch:'**/*.spec.js', grep:/keep/, grepInvert:/never/},
         {name:'b', testMatch:'**/other.spec.js'}]};`);
@@ -35,11 +40,44 @@ test('Playwright only evaluates selected project members and preserves grep and 
     run("api.discoverSuite('playwright','selection')");
     assert.equal(fs.existsSync(path.join(cwd, 'executed')), false);
     write('added.spec.js', "throw Error('must never import this file')");
-    const cli = path.resolve(path.dirname(require.resolve('playwright/package.json')), require('playwright/package.json').bin.playwright);
-    run(`api.executeSuite('playwright','selection',{native:true,directory:'.',load:{resolve:()=>${JSON.stringify(cli)}}})`);
+    execute();
     assert.equal(fs.readFileSync(path.join(cwd, 'executed'), 'utf8'), 'a');
     fs.renameSync(path.join(cwd, 'other.spec.js'), path.join(cwd, 'renamed.spec.js'));
     assert.match(run("api.executeSuite('playwright','selection',{native:true,directory:'.'})", 1).stderr, /ENOENT/);
+});
+
+test('Playwright requires every project even when the file inventory is unchanged', t => {
+    const {run, write, execute} = workspace(t);
+    write('playwright.config.cjs', "module.exports={workers:1,projects:[{name:'a'},{name:'b'}]}");
+    write('shared.spec.js', "require('playwright/test').test('shared', ()=>{});");
+    run("api.discoverSuite('playwright','selection')");
+    assert.match(execute(['--project=a'], 1).stderr, /full Playwright suite|Playwright project/);
+    execute();
+});
+
+test('filtered Playwright runs replace the previous plan in the results directory', t => {
+    const {cwd, run, write, execute} = workspace(t);
+    write('playwright.config.cjs', "module.exports={projects:[{name:'a',grep:/keep/},{name:'b',grep:/omit/}]}");
+    write('shared.spec.js', "require('playwright/test').test('keep', ()=>{});");
+    run("api.discoverSuite('playwright','selection')");
+    execute();
+    execute();
+    const plan = JSON.parse(fs.readFileSync(path.join(cwd, 'playwright-selection.json'), 'utf8'));
+    assert.deepEqual(plan.projects, [{name: 'a', specs: ['shared.spec.js']}, {name: 'b', specs: []}]);
+    assert.match(execute(['--project=a'], 1).stderr, /Playwright project/);
+});
+
+test('Playwright starts web servers relative to the original configuration', t => {
+    const {cwd, run, write, execute} = workspace(t);
+    fs.mkdirSync(path.join(cwd, 'server'));
+    const start = "console.log('ready'); setInterval(()=>{},1000);";
+    write('start.cjs', start);
+    write('server/second.cjs', start);
+    write('playwright.config.cjs', `const server={command:'node start.cjs',wait:{stdout:/ready/},timeout:5000};
+        module.exports={webServer:[server,{...server,command:'node second.cjs',cwd:'server'}]};`);
+    write('server.spec.js', "require('playwright/test').test('ready', ()=>{});");
+    run("api.discoverSuite('playwright','selection')");
+    execute();
 });
 
 test('native exclusions survive explicit replacement and checkout metacharacters stay literal', t => {
@@ -55,7 +93,7 @@ test('native exclusions survive explicit replacement and checkout metacharacters
         run(`const {specs}=api.selectedSuite('${runner}','${runner}');
             require('assert').deepStrictEqual(specs,['one [a],{x}!.js']);`);
         if (runner === 'cypress') {
-            run(`process.env.CORE_SELECTION='cypress';
+            run(`process.env.CORE_PROJECT_ROOT=process.cwd(); process.env.CORE_SELECTION='cypress';
                 const {e2e}=require(require('path').join(require('path').dirname(process.env.API),'cypress.config.cjs'));
                 require('fs').writeFileSync('one a,x!.js','');
                 require('assert').deepStrictEqual(require('globby').sync(e2e.specPattern),['one [a],{x}!.js']);
