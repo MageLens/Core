@@ -196,6 +196,7 @@ core_release_workflow_lock() {
 # Capture all adapter evidence before reading any of it, including legacy fields.
 core_installation_state() {
     local file
+    [[ ! -L .runtime ]] || { _core_command_error 'Invalid installation directory.'; return 1; }
     for file in .runtime/{installed,coverage-profile,install-profile,runner,coverage-build,compose-project-name}; do
         if [[ -L $file || ( -e $file && ! -f $file ) ]]; then
             _core_command_error "Invalid installation file: $file"
@@ -208,6 +209,7 @@ core_installation_state() {
 }
 
 core_lock_checkout() {
+    [[ ! -L $1/.runtime ]] || { _core_command_error 'Invalid installation directory.'; return 1; }
     mkdir -p "$1/.runtime" || return 1
     core_acquire_workflow_lock "$1/.runtime/workflow.lock"
 }
@@ -234,6 +236,7 @@ _core_run_locked() {
         _core_command_error 'Installation changed. Retry the command.'
         return 1
     fi
+    if declare -F adapter_profile_settings >/dev/null; then adapter_profile_settings || return 1; fi
     "$2" || return 1
     if [[ "$CORE_SESSION" == managed ]]; then
         "$3"
@@ -289,7 +292,10 @@ core_runner_probe() {
 }
 
 core_installation_command() {
-    core_install_options "$@" || return 1
+    if ! core_install_options "$@"; then
+        if declare -F adapter_usage >/dev/null; then adapter_usage >&2; fi
+        exit 1
+    fi
     (( ! CORE_HELP )) || exit 0
 }
 
@@ -312,6 +318,7 @@ core_store_options() {
 }
 
 core_reserve_workflow() {
+    [[ ! -L $1/.runtime ]] || { _core_command_error 'Invalid installation directory.'; return 1; }
     mkdir -p "$1/.runtime" || return 1
     mkdir "$2/workflow.lock" || return 1
     ln -s "$2/workflow.lock" "$1/.runtime/" || _core_command_error 'Another install or coverage workflow owns this workspace.'
@@ -329,8 +336,9 @@ core_release_reservation() {
 # profiles. Once a profile exists it owns runner selection.
 core_saved_runner() {
     local legacy=${2:-} requested=${3:-}
+    if [[ ${CORE_REQUIRE_LEGACY_RUNNER:-} == 1 && -z $legacy ]]; then _core_command_error 'Missing saved runner.'; return 1; fi
     if [[ -L $1 ]]; then _core_command_error 'Invalid installation profile.'; return 1; fi
-    if [[ -f $1 && -f .runtime/installed && $(wc -l < "$1") -gt 1 ]]; then
+    if [[ -f $1 && -f .runtime/installed ]]; then
         core_read_profile "$1" '' "$(pwd -P)" || return 1
         if [[ ${legacy:-$CORE_RUNNER} != "$CORE_RUNNER" || ${requested:-$CORE_RUNNER} != "$CORE_RUNNER" ]]; then
             _core_command_error 'Installation profile conflict. Rerun ./install.sh.'
@@ -340,4 +348,52 @@ core_saved_runner() {
         CORE_RUNNER=${requested:-${legacy:-cypress}}
     fi
     core_validate_runner "$CORE_RUNNER" || return 1
+}
+
+# Installations which must inspect a source environment first may already own
+# the lock. The identity check still precedes every change to the destination.
+core_begin_install() {
+    local root=$1 project=$2
+    if [[ ${6:-} != locked ]]; then
+        CORE_LOCK_OWNER=''
+    elif [[ -z ${CORE_LOCK_OWNER:-} || ( ! -d $CORE_LOCK_OWNER || ${CORE_LOCK_OWNER%/*} != "$root/.runtime/workflow.lock" ) ]]; then
+        _core_command_error 'Invalid workflow lock ownership.'
+        return 1
+    fi
+    "$3" "$project" || return 1
+    if [[ -z ${CORE_LOCK_OWNER:-} ]]; then "$4" || return 1; fi
+    "$5" || return 1
+    if [[ -z ${CORE_LOCK_OWNER:-} ]]; then core_lock_checkout "$root" || return 1; fi
+    "$3" "$project"
+}
+
+core_handoff_coverage() {
+    core_release_workflow_lock || return 1
+    trap - EXIT
+    exec "$1/bin/run-coverage"
+}
+
+core_reserved_coverage() {
+    local root=$1 session=$2 installed=$3 inspect=$4 execute=$5
+    shift 5
+    core_coverage_options "$@" || return 1
+    (( ! CORE_HELP )) || return 0
+    core_assert_runner "$installed" || return 1
+    core_owns_workflow "$root" "$session" || { _core_command_error "${CORE_REMEDY:-No workflow reservation.}"; return 1; }
+    CORE_RUNNER=$installed CORE_KIND=application CORE_SELECTION=.runtime/browser-spec-selection.json
+    "$inspect" || return 1
+    "$execute" managed
+}
+
+core_runner_name() {
+    core_validate_runner "$1" || return 1
+    if [[ $1 == cypress ]]; then printf '%s\n' Cypress; else printf '%s\n' Playwright; fi
+}
+
+core_browser_commands() {
+    core_validate_runner "$CORE_RUNNER" || return 1
+    CORE_BROWSER_SCRIPT=bin/run-browser.cjs
+    if [[ $CORE_RUNNER == playwright ]]; then CORE_BROWSER_SCRIPT=bin/run-playwright.cjs; fi
+    CORE_WARMUP=(timeout --signal=TERM --kill-after=10s 600s node "$CORE_BROWSER_SCRIPT" --warmup)
+    CORE_BROWSER_ARGS=("$CORE_BROWSER_SCRIPT" --selection "$CORE_SELECTION")
 }

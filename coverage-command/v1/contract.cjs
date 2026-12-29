@@ -54,7 +54,7 @@ function checkArchitecture(...roots) {
     scan(__dirname, ['command.sh', 'config.cjs', 'index.cjs', 'execution.cjs', 'playwright.config.cjs', 'cypress.config.cjs']);
     for (const root of roots) {
         const files = execFileSync('git', ['ls-files', '-z'], {cwd: root, encoding: 'utf8'}).split('\0');
-        scan(root, files.filter(file => /^(?:install\.sh|bin\/(?:install|run-coverage|run-(?:browser|playwright)\.cjs|test-suites\.cjs|project\.cjs|profile\.sh)|demo\/(?:execute|discover)\.cjs|playwright\/reporter\.cjs)$/.test(file))
+        scan(root, files.filter(file => /^(?:install\.sh|bin\/(?:install|install-demo|install-coverage|run-coverage|run-(?:browser|playwright)\.cjs|test-suites\.cjs|project\.cjs|profile\.sh)|demo\/(?:(?:execute|discover)\.cjs|run\.sh)|playwright\/reporter\.cjs)$/.test(file))
             .filter(file => !(file === 'install.sh' && files.includes('bin/install'))));
     }
 }
@@ -82,6 +82,12 @@ function checkAdapter(root) {
         }
         for (const command of ['curl', 'wget']) fs.unlinkSync(path.join(cwd, command));
         // Use the verified bootstrap for parsing, with Docker unavailable.
+        for (const args of [['--invalid', '--help'], ['--demo', '--cypress', '--playwright']]) {
+            const result = spawnSync('bash', ['install.sh', ...args], {cwd, encoding: 'utf8', env});
+            assert.equal(result.status, 1, result.stderr);
+            assert.match(result.stderr, /Usage|Unsupported installer option|Choose one/);
+            assert.equal(fs.existsSync(path.join(cwd, 'invoked')), false);
+        }
         for (const args of [['--invalid', '--help'], ['--runner=playwright', '--runner=cypress'], ['--demo'], ['--measure']]) {
             const result = spawnSync('bash', ['bin/run-coverage', ...args], {cwd, encoding: 'utf8', env});
             assert.equal(result.status, 1, result.stderr);

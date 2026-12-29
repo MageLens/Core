@@ -90,16 +90,18 @@ function playwrightSpecMatch({root = process.cwd(), config, defaults} = {}) {
 }
 
 // Use the runner's file matcher without evaluating tests before fixtures exist.
-async function playwrightSelection({root = process.cwd(), configFile = 'playwright.config.cjs', load = require, config: coverage = {}, snapshot = false} = {}) {
+async function playwrightSelection({root = process.cwd(), configFile = 'playwright.config.cjs', load = require, config: coverage = {}, exclude = [], snapshot = false} = {}) {
     const base = fs.realpathSync(root);
     const {configLoader, config: {defaultGrep}} = load('playwright/lib/common');
     const {projectUtils} = load('playwright/lib/runner');
     const config = await configLoader.loadConfigFromFile(path.resolve(base, configFile));
     const override = validateConfig(coverage).tests?.playwright && playwrightSpecMatch({root: base, config: coverage});
+    const ignored = exclude.length ? playwrightSpecMatch({root: base, config: {tests: {playwright: exclude}}}) : [];
     const projects = [];
     const cache = new Map(), files = new Set(), required = new Set();
     for (const project of config.projects) {
         if (override) project.project.testMatch = override;
+        if (ignored.length) project.project.testIgnore = [].concat(project.project.testIgnore || [], ignored);
         const {grep, grepInvert, name} = project.project;
         const members = [];
         projects.push({name, specs: members});
@@ -109,6 +111,7 @@ async function playwrightSelection({root = process.cwd(), configFile = 'playwrig
             files.add(spec);
             if (grep === defaultGrep && !grepInvert) required.add(spec);
         }
+        members.sort();
     }
     if (!files.size) throw new NoSpecsError('playwright', coverage.tests?.playwright ?? [configFile]);
     const specs = [...files].sort();

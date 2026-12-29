@@ -251,3 +251,24 @@ test('extended settings and target travel together through a locked external ses
     assert.equal(f.read('calls'), 'check\napplication cypress external\n');
     assert.equal(f.exists('lock'), false);
 });
+
+test('installation evidence and owned locks are checked before setup or handoff', t => {
+    const f = workspace(t);
+    const setup = `mkdir .runtime
+CORE_INITIAL_STATE=$(core_installation_state)
+verify() { echo changed > .runtime/installed; }
+core_begin_install "$PWD" example true true verify
+touch mutated`;
+    const result = f.run(setup);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Installation changed/);
+    assert.equal(f.exists('.runtime/workflow.lock'), false);
+    assert.equal(f.exists('mutated'), false);
+    const reserved = f.run(`mkdir session
+core_reserve_workflow "$PWD" session
+core_reserved_coverage "$PWD" session playwright true true --runner=cypress`);
+    assert.equal(reserved.status, 1);
+    assert.match(reserved.stderr, /not installed/);
+    assert.equal(f.run('core_release_reservation "$PWD" session').status, 0);
+    assert.equal(f.exists('.runtime/workflow.lock'), false);
+});

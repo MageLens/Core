@@ -18,7 +18,7 @@ const resultPath = (runner, directory = 'coverage') => path.join(directory, runn
 const cypressExcludes = ['*.hot-update.js'];
 
 function nativeSelection(runner, {config = readConfig(), exclude = [], load = require} = {}) {
-    if (runner === 'playwright') return playwrightSelection({config, load, snapshot: true});
+    if (runner === 'playwright') return playwrightSelection({config, exclude, load, snapshot: true});
     if (runner !== 'cypress') throw new Error('Unknown browser runner: ' + runner);
     const {e2e = {}} = load(configPath(runner));
     return discoverSpecs(runner, {config, patterns: e2e.specPattern ?? 'cypress/e2e/**/*.cy.{js,jsx,ts,tsx}',

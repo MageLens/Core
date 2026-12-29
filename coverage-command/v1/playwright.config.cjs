@@ -23,7 +23,14 @@ const config = original.projects ? {...original, testDir: resolve(original.testD
 if (process.env.CORE_NATIVE_RESULTS) {
     config.reporter = [['list'], ['junit'], [require.resolve('./native-reporter.cjs')]];
 } else if (Array.isArray(config.reporter)) {
-    config.reporter = config.reporter.map(([name, ...options]) => [absolute(name), ...options]);
+    config.reporter = config.reporter.map(([name, options]) => {
+        if (!options) return [absolute(name)];
+        const scoped = {...options};
+        for (const key of ['outputFile', 'outputDir', 'outputFolder']) {
+            if (typeof scoped[key] === 'string') scoped[key] = resolve(scoped[key]);
+        }
+        return [absolute(name), scoped];
+    });
 }
 for (const key of ['globalSetup', 'globalTeardown', 'tsconfig']) {
     if (config[key]) config[key] = Array.isArray(config[key]) ? config[key].map(absolute) : absolute(config[key]);
