@@ -5,7 +5,7 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const {cypressResults, playwrightResults, suitePassed, matchesSpecs, testOutcome} = require('@magelens/core/browser-suite/v1');
+const {cypressResults, playwrightResults, suiteInterrupted, suitePassed, matchesSpecs, testOutcome} = require('@magelens/core/browser-suite/v1');
 
 const browser = {name: 'chrome', version: '123.4.5.6'};
 const expected = ['tests/one.js', 'tests/two.js'];
@@ -167,4 +167,22 @@ test('Playwright requires consistent browser evidence from every executed retry'
         assert.equal(report({status: 'failed', annotations}).browser, null);
         assert.equal(report(initial, {status: 'passed', annotations}).browser, null);
     }
+});
+
+test('a later successful attempt cannot conceal an interrupted Playwright run', () => {
+    const retried = example(0, 'passed', 'flaky');
+    retried.results = ['interrupted', 'passed'].map(status => ({status, annotations: retried.annotations}));
+    const report = playwrightResults('id', 'passed', [retried, example(1, 'passed', 'expected')],
+        {annotation: 'browser', useOutcome: true});
+    assert.deepEqual(report.browser, browser);
+    assert.equal(report.totalPassed, 2);
+    assert.equal(report.interrupted, true);
+    assert.equal(suitePassed(report, expected, allowBoth), false);
+    assert.equal(testOutcome(report).status, 'failed');
+    assert.equal(suiteInterrupted(report), true);
+    retried.results[0].status = 'failed';
+    const completed = playwrightResults('id', 'passed', [retried, example(1, 'passed', 'expected')],
+        {annotation: 'browser', useOutcome: true});
+    assert.equal(suitePassed(completed, expected), true);
+    assert.equal(testOutcome(completed).status, 'passed');
 });

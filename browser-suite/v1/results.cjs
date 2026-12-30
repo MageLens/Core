@@ -125,12 +125,17 @@ function resultError(report, options, failedTests) {
     if (Object.keys(counts).some(key => report[key] !== counts[key])) return 'Individual test outcomes do not match result counts';
 }
 
+function suiteInterrupted(report) {
+    return Boolean(report.interrupted || report.status === 'interrupted' ||
+        report.tests?.some(test => test.status === 'interrupted'));
+}
+
 // A failed test can still supply a complete, internally consistent report.
 function testOutcome(report, options = {}) {
     const failedTests = [];
     const error = resultError(report, options, failedTests);
     if (error) throw new Error(error);
-    const failed = report.totalFailed > 0 || report.failures > 0 || ![undefined, 'passed', 'finished'].includes(report.status);
+    const failed = suiteInterrupted(report) || report.totalFailed > 0 || report.failures > 0 || ![undefined, 'passed', 'finished'].includes(report.status);
     return {status: failed ? 'failed' : 'passed', passed: report.totalPassed, failed: report.totalFailed, failedTests};
 }
 
@@ -140,8 +145,9 @@ function executedTests(outcome) {
 
 function suitePassed(report, expectedSpecs, {allowSkipped = false, allowPending = false} = {}) {
     const success = report.runner === 'cypress' ? 'finished' : 'passed';
-    return !resultError(report, {expectedSpecs}) && report.totalTests > 0 && report.status === success && !report.failures &&
+    return !resultError(report, {expectedSpecs}) && report.totalTests > 0 && !suiteInterrupted(report) &&
+        report.status === success && !report.failures &&
         report.totalFailed === 0 && (allowSkipped || !report.totalSkipped) && (allowPending || !report.totalPending);
 }
 
-module.exports = {cypressResults, playwrightResults, matchesSpecs, validCounts, testOutcome, executedTests, suitePassed};
+module.exports = {cypressResults, playwrightResults, matchesSpecs, validCounts, testOutcome, executedTests, suiteInterrupted, suitePassed};

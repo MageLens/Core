@@ -19,6 +19,7 @@ test('suite denominators, incomplete outcomes and unavailable percentages follow
     assert.match(all.suiteBadge(results), /66\.67% \(2\/3\) - Incomplete/);
     assert.match(executed.suiteBadge(results), /100% \(2\/2\) - Passed/);
     for (const badges of [all, executed]) {
+        assert.match(badges.suiteBadge({...results, interrupted: true}), /Failed/);
         assert.match(badges.suiteBadge({...results, totalSkipped: 0, totalFailed: 1}), /66\.67% \(2\/3\) - Failed/);
         assert.throws(() => badges.suiteBadge({...results, totalPassed: 3}), /Invalid/);
         for (const value of [-1, 101, Infinity, NaN, '0', undefined]) assert.throws(() => badges.badge('lines', value));
