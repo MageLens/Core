@@ -1,0 +1,64 @@
+// Copyright (c)  MageLens
+// SPDX-License-Identifier: Elastic-2.0
+// License: see LICENSE in the repository root.
+const {test} = require('node:test');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const assert = require('node:assert/strict');
+const {spawnSync, execFileSync} = require('node:child_process');
+const {createHash} = require('node:crypto');
+
+function fixture(t) {
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'pins and tools '));
+    t.after(() => fs.rmSync(cwd, {force:true, recursive:true}));
+    const run = (script, env = {}) => spawnSync('bash', ['-euc', 'source "$1"; ' + script, 'test',
+        path.resolve(__dirname, '../v1/index.sh')], {cwd, encoding:'utf8', env:{...process.env, XDG_CACHE_HOME:cwd, ...env}});
+    return {cwd, run};
+}
+
+test('dependency schema supports CRLF, inline comments and immutable versions without shell expansion', t => {
+    const {cwd,run} = fixture(t);
+    const script = 'core_read_dependencies pins --print-pins "version:LIB" "sha256:LIB_SHA256"; echo "$LIB"';
+    const pins = 'LIB: "1.2.3" # current\r\nLIB_SHA256: \'' + 'a'.repeat(64) + '\'';
+    const probe = content => {
+        fs.writeFileSync(path.join(cwd,'pins'), content);
+        return run(script,{LIB:'old'});
+    };
+    assert.equal(probe(pins).stdout,'LIB=1.2.3\n1.2.3\n');
+    for (const extra of ['LIB: "2.0.0"','OTHER: "3.2.1"', 'LIB: "$(touch executed)"','\0#']) {
+        const result = probe(pins + '\n' + extra);
+        assert.equal(result.status,1);
+        assert.equal(result.stdout,'');
+    }
+    for (const value of ['latest','0.1','../unsafe']) assert.equal(probe(pins.replace('1.2.3',value)).status,1);
+    assert.equal(probe(pins.split('\n')[1]).status,1);
+    assert.equal(fs.existsSync(path.join(cwd,'executed')),false);
+});
+
+test('one verified archive handles concurrent-safe caching, offline reuse and corrupt or failed downloads', t => {
+    const {cwd,run} = fixture(t);
+    fs.mkdirSync(path.join(cwd,'Core-1.0.0'));
+    fs.writeFileSync(path.join(cwd,'Core-1.0.0/tool.sh'),'echo loaded\n');
+    const data = execFileSync('tar',['czf','-','Core-1.0.0'],{cwd});
+    const digest = createHash('sha512').update(data).digest('hex');
+    fs.writeFileSync(path.join(cwd,'upstream'),data);
+    const select = 'core_select_package 1.0.0 ' + digest + ' "" curl; ';
+    const load = select + 'source_core tool.sh';
+    const cache = path.join(cwd,'magelens/core');
+    const archive = path.join(cache,digest + '.tar.gz');
+    const download = 'curl() { cp upstream "${!#}"; }; ';
+    const offline = 'curl() { return 7; }; ';
+    for (const failure of [offline, download + 'openssl() { return 5; }; ', download + 'mv() { return 6; }; ']) {
+        assert.notEqual(run(failure+load).status,0);
+        assert.deepEqual(fs.readdirSync(cache),[]);
+    }
+    assert.equal(run(download+load).stdout,'loaded\n');
+    assert.equal(run(offline+load).stdout,'loaded\n');
+    fs.writeFileSync(archive,'bad');
+    assert.notEqual(run(offline+load).status,0);
+    assert.deepEqual(fs.readdirSync(cache),[]);
+    for (const bad of ['1.0','latest','../']) assert.notEqual(run(select.replace('1.0.0',bad)).status,0);
+    assert.notEqual(run(select.replace(digest,'a')).status,0);
+    assert.notEqual(run(select.replace('""','main')).status,0);
+});
