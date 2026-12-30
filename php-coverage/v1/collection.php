@@ -16,6 +16,16 @@ function validId(mixed $id): bool
     return is_string($id) && preg_match('/^[a-f0-9]{32}$/D', $id) === 1;
 }
 
+/** Fail this run while allowing the application request to continue. */
+final class CollectionUnavailable extends RuntimeException {}
+
+function requireNativeExport(): void
+{
+    if (!function_exists('pcov\\export')) {
+        throw new CollectionUnavailable('VitaliyBoyko PCOV native export is unavailable');
+    }
+}
+
 function requestToken(): mixed
 {
     return $_SERVER['HTTP_X_APPLICATION_COVERAGE'] ?? $_COOKIE['application_coverage'] ?? null;
@@ -91,7 +101,7 @@ final class Collection
         $id = $commandId ?? bin2hex(random_bytes(16));
         $record = "$this->directory/raw/php/$token/$id";
         try {
-            if (!function_exists('pcov\\export')) throw new RuntimeException('VitaliyBoyko PCOV native export is unavailable');
+            requireNativeExport();
             $state = json_decode(file_get_contents("$this->directory/collector.json"), true, flags: JSON_THROW_ON_ERROR);
             $finish = $start($token, $id);
             $initialPid = getmypid();
@@ -99,6 +109,7 @@ final class Collection
         } catch (\Throwable $error) {
             file_put_contents($record . '.error', $error->getMessage());
             fclose($lock);
+            if (!$error instanceof CollectionUnavailable) throw $error;
             return;
         }
         // Keep the shared lock until the worker has finished every write.

@@ -40,9 +40,10 @@ $collection = new Php\Collection('/coverage', '/pcov-state');
 ```
 
 - Call `$collection->stop()` before warm-up and `$collection->start()` only after warm-up succeeds. Start reads the prepared run and writes its ID to `.active-run`.
-- In the request adapter, call `$lock = $collection->acquire($token)`. Return immediately on `null`. Only requests carrying the active token can join the run. Choose the SAPI, extract the token, start any platform hooks and call `pcov\start()` in the adapter.
-- Capture the lock in the shutdown handler. Call `pcov\stop()`, finish the hooks and call `Php\exportRecord($base, $token, $state, $metadata)`. Use a unique filename without a suffix in the run directory for `$base`. On failure write a `.error` sidecar. Close the lock with `fclose($lock)` in a `finally` block after all writes.
-- Call `$collection->stop()` before reporting. This waits for active requests and closes the run. Repeated stops are safe.
+- For a shell entry point, require `php-coverage/v1/command.php`. It dispatches `start` and `stop` to `Collection::command`.
+- After choosing the SAPI, call `$collection->collect(Php\requestToken(), $start)`. For a CLI invocation pass the run token directly and supply the command ID as the third argument.
+- Core acquires the active run, calls `$start($token, $requestId)` for instrumentation and starts PCOV. Return a callable that receives the record path without its suffix at shutdown, writes any adapter sidecars and returns the metadata array. Core stops PCOV, exports the record and releases the lock after all writes. Throw `Php\CollectionUnavailable` during setup to fail the run while allowing the application request to continue. Other startup failures propagate.
+- For managed fixtures, `Php\runFixtureHooks($action, $hooks)` accepts a callback yielding fixture keys and relative hook paths. The adapter can declare optional modules, PHP process flags and whether cleanup must continue after a failed hook.
 
 A record name contains ASCII letters, digits, underscores or hyphens. A child process may append a dot and a positive decimal PID without leading zeros, as in `worker.42`. Each name needs both a native export and matching JSON metadata. Adapter sidecars such as `worker.twig.json` must belong to an existing record and omit the PHP metadata keys `pcov` and `phpCoverageVersion`.
 
@@ -50,7 +51,11 @@ Core writes a native `.pcov` or `.pcov.gz` file and a JSON sidecar with `phpCove
 
 ## Reporting
 
-Load the matching PCOV manifest tools and Composer autoloader in the reporter. Recompute the deployment ID in the adapter. Keep template and XML processing, command identity checks, failure diagnostics and publication of immutable manifests there.
+Load the matching PCOV manifest tools and Composer autoloader in the reporter. Supply the deployment state with `Php\deploymentIdentity($root, $scope, $sources, $inventories, $attributes)`. The adapter supplies the scope, source files, groups of files such as `modules_config` and `coverage_config`, and platform-specific attributes. Use `Php\applicationFiles($directory)` for sorted inventories. Before warm-up, `Php\prepareManifest($state)` verifies any saved manifest and prepares the collector state.
+
+Call `Php\reportCoverage($identity, commands: false)` for an HTTP-only run or enable `commands` to include CLI records. The identity callback returns the current state. Options include HTML, per-attempt attribution, metadata fields to omit and hooks for platform-specific sidecars, sanitized diagnostics and publication gates. The reporter drains active requests, checks the deployment and native inventory, publishes a verified manifest after full discovery and writes Clover, summary and line data against the original sources.
+
+For integrations that consume merged records directly, the lower-level functions remain available.
 
 ```php
 $records = Php\mergeRecords($directory, $run['id'], $state, $currentDeploymentId);

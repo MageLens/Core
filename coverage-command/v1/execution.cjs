@@ -192,15 +192,13 @@ function checkCollection(run, php, js, options = {}) {
     assert.ok(typeof run.id === 'string' && run.id.trim(), 'Missing coverage run identity');
     assert.equal(php.run, run.id);
     assert.ok(isRecordArray(php.requests) && php.requests.length > 0 && php.requests.every(record =>
-        !('commandId' in record || 'tool' in record) && (!('run' in record) || record.run === run.id)),
+        !('commandId' in record || 'tool' in record) && record.run === run.id),
         'No valid current-run PHP requests were collected');
     const commands = commandRecords(run.id, php.commands, options);
-    if (php.collection !== undefined) {
-        assert.ok(['manifest', 'full-discovery'].includes(php.collection), 'Invalid PHP collection mode');
-        const mode = php.collection === 'manifest' ? 'hit-only' : 'full';
-        assert.ok([...php.requests, ...commands].every(record => record.run === run.id && record.mode === mode),
-            `Expected validated native ${mode} exports`);
-    }
+    assert.ok(['manifest', 'full-discovery'].includes(php.collection), 'Invalid PHP collection mode');
+    const mode = php.collection === 'manifest' ? 'hit-only' : 'full';
+    assert.ok([...php.requests, ...commands].every(record => record.mode === mode),
+        `Expected validated native ${mode} exports`);
     for (const metric of [php, js.total.statements, ...(options.totals ?? [])]) checkTotals(metric);
 }
 

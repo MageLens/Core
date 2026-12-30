@@ -339,16 +339,19 @@ test('publication validates run identity, request, required command and collecto
     check(full);
     assert.throws(() => check({...full, commands: [command]}), /native full/);
     assert.throws(() => check({collection: 'other'}), /collection mode/);
+    assert.throws(() => check({collection: undefined}), /collection mode/);
+    assert.throws(() => check({...full, requests: [{mode: 'full'}]}));
+    assert.throws(() => check({...full, commands: [{...command, mode: undefined}]}), /native full/);
     assert.throws(() => check({}, {...required, cliResults: {...required.cliResults, commands: 2}}), /CLI PHP/);
     assert.throws(() => check({}, {...required, totals: [{covered: NaN, total: 3}]}), /Invalid coverage totals/);
 });
 
 test('missing evidence cannot disable the declared CLI collector', () => {
     const {checkCollection} = require(api);
-    const record = {commandId: '1'.repeat(32), run: 'current', tool: 'console'};
+    const record = {commandId: '1'.repeat(32), run: 'current', tool: 'console', mode: 'full'};
     const required = {cli: 'required', commandTools: ['console']};
     const check = (options, commands) => checkCollection({id: 'current'},
-        {run: 'current', requests: [{run: 'current'}], commands, covered: 1, total: 1},
+        {run: 'current', collection: 'full-discovery', requests: [{run: 'current', mode:'full'}], commands, covered: 1, total: 1},
         {total: {statements: {covered: 0, total: 0}}}, options);
     const count = commands => ({...required, cliResults: {run: 'current', commands}});
     check(count(0), []);
@@ -369,13 +372,15 @@ test('missing evidence cannot disable the declared CLI collector', () => {
 
 test('collection requires an identified run and arrays of PHP evidence outside manifest mode', () => {
     const {checkCollection} = require(api);
-    const check = (id, requests, commands = []) => checkCollection({id}, {run: id, requests, commands, covered: 1, total: 1},
+    const check = (id, requests, commands = []) => checkCollection({id}, {run: id, collection: 'full-discovery', requests, commands, covered: 1, total: 1},
         {total: {statements: {covered: 1, total: 1}}}, {cli: 'required', cliResults: {run: id, commands: commands.length}});
-    check('current', [{}]);
-    for (const id of [undefined, null, '', '  ', 1]) assert.throws(() => check(id, [{}]));
+    const request = {run: 'current', mode: 'full'};
+    check('current', [request]);
+    assert.throws(() => check('current', [{}]));
+    for (const id of [undefined, null, '', '  ', 1]) assert.throws(() => check(id, [{...request, run: id}]));
     for (const records of ['x', {length: 1}, [null]]) {
         assert.throws(() => check('current', records));
-        assert.throws(() => check('current', [{}], records));
+        assert.throws(() => check('current', [request], records));
     }
 });
 

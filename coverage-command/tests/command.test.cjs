@@ -300,8 +300,13 @@ echo "$CORE_RUNNER $CORE_KIND"
     assert.equal(run([], 'cypress', 'playwright').stdout, 'playwright application\n');
     assert.equal(run(['--runner=cypress'], 'cypress', 'playwright').stdout, 'cypress application\n');
     assert.equal(run(['--demo', '--playwright']).status, 1);
+    const demo = legacy => f.run(install.replace(' keep', ' keep allow-demo'), ['--demo', '--playwright'],
+        {LEGACY: legacy, CHOICE: ''});
+    assert.equal(demo('cypress').stdout, 'playwright demo\n');
+    assert.equal(demo('playwright').status, 1);
     const invalid = '1 application unknown managed\n' + f.cwd + '\n';
     f.write('profile', invalid);
+    assert.equal(demo('cypress').status, 1);
     assert.equal(f.run(command).status, 1);
     assert.equal(run([]).status, 1);
     assert.equal(run(['--playwright']).stdout, 'playwright application\n');
@@ -387,4 +392,75 @@ test('installation cannot interpret an incomplete multi-field legacy record as a
     const read = 'CORE_REQUIRE_LEGACY_RUNNER=1 core_read_environment profile "" BROWSER';
     assert.equal(f.run(read).status, 1);
     assert.equal(f.run('CORE_CHECK_STATE=install\n' + read + '\ncore_install_options --playwright').status, 1);
+});
+
+test('fixture cleanup keeps its marker on failure and runs exactly once after recovery', t => {
+    const f = workspace(t);
+    const setup = `
+mkdir -p .runtime coverage
+hooks() {
+    [[ $1 == adapter ]] && core_fixtures_active || return 7
+    echo "$2" >> calls
+    [[ "$2" != "$FAIL" ]] || return 17
+    if [[ $2 == prepare ]]; then echo '{"items":[]}'; fi
+}
+`;
+    const prepare = setup + 'core_prepare_fixtures hooks adapter';
+    const cleanup = setup + 'core_cleanup_fixtures hooks adapter';
+    for (const FAIL of ['before', 'prepare']) {
+        assert.equal(f.run(prepare, [], {FAIL}).status, 17);
+        assert.equal(f.run('core_cleanup_pending').status, 0);
+        assert.equal(f.run(cleanup, [], {FAIL: 'cleanup'}).status, 17);
+        assert.equal(f.run('core_fixtures_active').status, 0);
+        assert.equal(f.run(cleanup, [], {FAIL: ''}).status, 0);
+        assert.equal(f.run('core_cleanup_pending').status, 1);
+    }
+    f.write('calls', '');
+    assert.equal(f.run(prepare, [], {FAIL: ''}).status, 0);
+    assert.deepEqual(JSON.parse(f.read('coverage/project-fixtures.json')), {items: []});
+    assert.equal(f.run(cleanup, [], {FAIL: ''}).status, 0);
+    assert.equal(f.run(cleanup, [], {FAIL: ''}).status, 0);
+    assert.equal(f.read('calls'), 'before\nprepare\ncleanup\n');
+});
+
+test('manifest precedes collection and cleanup stops only an active collection', t => {
+    const f = workspace(t);
+    const setup = `
+mkdir -p coverage
+execute() {
+    echo "$*" >> calls
+    [[ $2 != "$FAIL" ]] || return 25
+    case \${3:-} in
+        start) touch coverage/.active-run ;;
+        stop) rm coverage/.active-run ;;
+    esac
+}
+`;
+    const start = setup + 'core_start_collection /tools execute php';
+    const stop = setup + 'core_stop_collection execute php /tools/collection.php';
+    assert.equal(f.run(start, [], {FAIL: '/tools/manifest.php'}).status, 25);
+    assert.equal(f.run(stop, [], {FAIL: ''}).status, 0);
+    assert.equal(f.read('calls'), 'php /tools/manifest.php\n');
+    f.write('calls', '');
+    assert.equal(f.run(start, [], {FAIL: ''}).status, 0);
+    assert.equal(f.run('core_cleanup_pending').status, 0);
+    assert.equal(f.run(stop, [], {FAIL: '/tools/collection.php'}).status, 25);
+    assert.equal(f.run('core_cleanup_pending').status, 0);
+    assert.equal(f.run(stop, [], {FAIL: ''}).status, 0);
+    assert.equal(f.run('core_cleanup_pending').status, 1);
+    assert.equal(f.read('calls'), 'php /tools/manifest.php\nphp /tools/collection.php start\n' +
+        'php /tools/collection.php stop\nphp /tools/collection.php stop\n');
+});
+
+test('a failed or malformed runner read cannot identify a run for publication', t => {
+    const f = workspace(t);
+    const id = 'a'.repeat(32);
+    const command = 'runner() { echo "$ID"; return "$STATUS"; }\ncore_run_id runner';
+    assert.equal(f.run(command, [], {ID: id, STATUS: '0'}).stdout.trim(), id);
+    for (const [ID, STATUS] of [[id, '1'], ['', '0'], [id + '0', '0'], ['z'.repeat(32), '0']]) {
+        const result = f.run(command, [], {ID, STATUS});
+        assert.equal(result.status, 1);
+        assert.equal(result.stdout, '');
+        assert.match(result.stderr, /Cannot read the current run ID/);
+    }
 });

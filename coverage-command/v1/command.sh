@@ -452,6 +452,14 @@ core_select_installation() {
     fi
     if [[ -e "$file" || -L "$file" ]]; then
         _core_read_identity "$file" '' "$(pwd -P)" || return 1
+        # Enabling a demo on an existing managed application is opt-in. The
+        # adapter must still verify database eligibility before applying it.
+        # Never combine a change of kind with a profile repair.
+        if [[ ${5:-} == allow-demo && $CORE_EXPLICIT_KIND == demo && $CORE_KIND == application &&
+            $CORE_SESSION == managed ]] && _core_valid_runner "$CORE_RUNNER" &&
+            [[ -z "$legacy" || "$legacy" == "$CORE_RUNNER" ]]; then
+            CORE_KIND=demo
+        fi
         if [[ "$CORE_SESSION" != managed || ( "$CORE_KIND" != "$kind" && ! ( $policy == keep && -z $CORE_EXPLICIT_KIND ) ) ]]; then
             _core_command_error 'Installation profile conflict. Keep the installed kind and session or use a separate checkout.'
             return 1
@@ -537,6 +545,49 @@ core_reserved_coverage() {
 core_runner_name() {
     core_validate_runner "$1" || return 1
     if [[ $1 == cypress ]]; then printf '%s\n' Cypress; else printf '%s\n' Playwright; fi
+}
+
+# Adapters own service recovery and traps. Keep the fixture marker until the
+# hook reports successful cleanup, including interrupted setup and recovery.
+core_fixtures_active() {
+    [[ -f .runtime/hooks-active ]]
+}
+
+core_cleanup_pending() {
+    [[ -f coverage/.active-run ]] || core_fixtures_active
+}
+
+core_prepare_fixtures() {
+    touch .runtime/hooks-active || return 1
+    "$@" before || return $?
+    "$@" prepare > coverage/project-fixtures.json
+}
+
+core_cleanup_fixtures() {
+    if core_fixtures_active; then
+        "$@" cleanup || return $?
+        rm -f .runtime/hooks-active
+    fi
+}
+
+core_start_collection() {
+    local tools=$1
+    shift
+    "$@" "$tools/manifest.php" || return $?
+    "$@" "$tools/collection.php" start
+}
+
+core_stop_collection() {
+    if [[ -f coverage/.active-run ]]; then "$@" stop; fi
+}
+
+core_run_id() {
+    local id
+    if ! id=$("$@" node -p "require('./coverage/run.json').id") || [[ ! $id =~ ^[a-f0-9]{32}$ ]]; then
+        _core_command_error 'Cannot read the current run ID from coverage/run.json.'
+        return 1
+    fi
+    printf '%s\n' "$id"
 }
 
 core_browser_commands() {

@@ -27,6 +27,15 @@ A runner mismatch or damaged runner field requires an explicit selection. Core c
 
 For extended profiles, call `core_check_session_replacement PROFILE KIND TARGET EXPLICIT_SELECTION` under the lock before changing the session. Pass `CORE_EXPLICIT_RUNNER` for managed sessions or `1` when the external target is explicitly selected. The adapter validates its settings line in `adapter_session_settings` and can translate a single legacy record in `adapter_legacy_session LINE` by setting the four profile fields. A malformed runner can only be replaced on the same target. Use `core_assert_target KIND TARGET` to check an already loaded profile.
 
+## Fixture and collector lifecycle
+
+Framework callbacks retain their service and signal handling. Pass each executor followed by its fixed arguments as separate words.
+
+- `core_prepare_fixtures HOOK_COMMAND...` records pending cleanup, runs `before` and writes the `prepare` output to `coverage/project-fixtures.json`. Use `core_cleanup_fixtures HOOK_COMMAND...` on exit and during recovery. The marker survives a failed cleanup.
+- `core_start_collection TOOLS PHP_COMMAND...` builds the manifest before starting collection. Use `core_stop_collection COLLECTION_COMMAND...` to stop an active collection. A recovery image can supply its own collection path.
+- `core_cleanup_pending` and `core_fixtures_active` indicate whether a store adapter must restore its instrumented services or database for cleanup.
+- `core_run_id RUNNER_COMMAND...` reads and validates the current run ID through the installed runner.
+
 ## Running coverage
 
 ```bash
@@ -97,7 +106,7 @@ Use `core_browser_commands` for the warm-up and selected suite argument arrays. 
 
 - Use `preparedSelection(file, run, results, policy)` to bind the inventory to a prepared run. For installations storing both a selection and a spec list in the run descriptor, pass `{requireSpecs: true}` here and in the `runBrowser` policy. Both must match the saved inputs. Use `checkBrowserIdentity(results, run.browser)` to require the pinned Chrome version in a report.
 - Use `reportOutcome(run, runner, results, exits, {file, executionCount})` when failed tests can provide publishable coverage. Supply the saved selection path and a callback counting observed browser executions. The `cli` suite uses individual test details. Exit status, run identity and test failures must agree.
-- Call `checkCollection(run, php, js, options)` before generating any combined report. Set `options.cli` to `'required'` and pass `cliResults` plus an optional `commandTools` allowlist, or declare `'unsupported'`. Required CLI results must have a current run ID and a nonnegative safe integer command count, including zero. Each command needs a distinct current-run PHP record. Pass additional covered and total pairs as `options.totals`.
+- Call `checkCollection(run, php, js, options)` before generating any combined report. Set `options.cli` to `'required'` and pass `cliResults` plus an optional `commandTools` allowlist, or declare `'unsupported'`. Required CLI results must have a current run ID and a nonnegative safe integer command count, including zero. Each command needs a distinct current-run PHP record. Require the PHP collection mode and current-run evidence on every request and command. Manifest records must be hit-only and discovery records must be full exports. Pass additional covered and total pairs as `options.totals`.
 - Use `checkReportPages(files, directory)` to verify the expected HTML pages. Prepare SVGs with the [shared badge renderer](../shared-coverage/README.md#badges) before writing reports.
 
 Playwright discovery starts with the default projects and includes their dependencies and teardowns. Projects marked `default: false` participate only when required by those projects. If the selected projects have no specs, discovery exits 3.
@@ -117,3 +126,5 @@ Call the composite action at `coverage-command/v1@<full Core SHA>` on unprivileg
 The action fetches all three revisions without credentials and logs the four exact commits before comparing the packaged tools and tracked adapter scripts pairwise. It never installs dependencies or executes code from those checkouts. Missing checkouts, missing commands or unexpected revisions fail the job. For local checks pass the three repositories to `node coverage-command/v1/contract.cjs`. Negative fixtures cover partial copies, renamed symbols and generated wrappers. Review semantic overlap separately.
 
 Pass `{required: true}` as the third argument of `vendorRoots` to reject absent configured directories. Otherwise only existing roots are included.
+
+The optional fifth argument `allow-demo` of `core_select_installation` permits an explicit `--demo` request for a consistent managed application at the same physical checkout. Use this only with an adapter that checks database eligibility before applying the demo. Repairs never change the installation kind.

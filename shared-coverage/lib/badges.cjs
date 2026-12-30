@@ -4,8 +4,6 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const {testOutcome, executedTests} = require('../../browser-suite/v1/results.cjs');
-const {checkRunner} = require('../../coverage-command/v1/config.cjs');
 const {escapeHtml, formatPercent, formatRatio} = require('./format.cjs');
 
 function checkKey(name) {
@@ -39,6 +37,7 @@ function createBadges(options) {
     }
 
     function suiteBadge(results, runner = 'cypress') {
+        const {testOutcome, executedTests} = require('../../browser-suite/v1/results.cjs');
         const outcome = testOutcome(results);
         const total = denominator === 'all' ? results.totalTests : executedTests(outcome);
         if (!total) throw new Error('Invalid suite result counts');
@@ -65,7 +64,7 @@ function createBadges(options) {
 
 // Render the complete set before publication can touch an existing report.
 function prepareResultBadges({runner, tests, metrics, suiteBadge, badge}) {
-    checkRunner(runner);
+    require('../../coverage-command/v1/config.cjs').checkRunner(runner);
     const files = new Map([[runner, suiteBadge(tests, runner)]]);
     for (const [type, metric] of Object.entries(metrics)) {
         checkKey(type);
@@ -98,4 +97,18 @@ function writeCompactBadge(directory, name, label, metric) {
     fs.writeFileSync(path.join(directory, name + '.svg'), compactBadge(label, metric));
 }
 
-module.exports = {createBadges, compactBadge, writeCompactBadge, writeResultBadges, formatPercent, formatRatio};
+// All prerequisites must have passed and every SVG must be ready in memory.
+// Keep the active marker until the adapter has finished its own publication.
+function publishSummary({summary, saveBadges, order, after, message, directory = 'coverage'}) {
+    if (!['summary-first', 'badges-first'].includes(order)) throw new Error('Declare the publication order');
+    const data = JSON.stringify(summary, null, 2);
+    if (order === 'badges-first') saveBadges(directory);
+    fs.writeFileSync(path.join(directory, 'summary.json'), data);
+    if (order === 'summary-first') saveBadges(directory);
+    after?.();
+    fs.rmSync(path.join(directory, '.active-run'), {force: true});
+    console.log(message);
+    console.log(JSON.stringify(summary.metrics, null, 2));
+}
+
+module.exports = {publishSummary, createBadges, compactBadge, writeCompactBadge, writeResultBadges, formatPercent, formatRatio};

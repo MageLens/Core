@@ -138,6 +138,16 @@ foreach ($files as $file => $text) {
 }
 $mixed = "$runtime/mixed.phtml";
 $scope = pcov_manifest_source_inventory([$mixed, "$runtime/unused.php"]);
+file_put_contents("$runtime/composer.json", '{}');
+file_put_contents("$runtime/composer.lock", '{}');
+$deploymentState = static fn() => Php\deploymentIdentity($runtime, array_keys($scope), array_keys($scope), [
+    'modules_config' => ["$runtime/composer.json"], 'generated_code' => [], 'coverage_config' => [],
+], ['extension_state' => 'current']);
+$prepared = $deploymentState();
+check($prepared['scope'] === $scope && $prepared['identity']['document']['deployment']['extension_state'] === 'current',
+    'Lost source inventory or adapter deployment attributes');
+file_put_contents("$runtime/composer.lock", '{"changed":true}');
+check($prepared['identity']['id'] !== $deploymentState()['identity']['id'], 'Ignored dependency lock drift');
 $deployment = str_repeat('e', 64);
 $state = ['identity' => ['id' => $deployment], 'scope' => $scope, 'manifest' => null];
 // Lifecycle callbacks surround real native collection, including shutdown writes.
@@ -147,6 +157,9 @@ file_put_contents("$session/collector.json", json_encode($state));
 file_put_contents("$session/run.json", json_encode(['id' => $run]));
 $active = new Php\Collection($session, $session);
 $active->command('start');
+rejects(fn() => $active->collect($run, static function (): never { throw new RuntimeException('fixture failure'); }, $run),
+    'fixture failure');
+check(is_file("$session/raw/php/$run/$run.error"), 'Failed startup needs a marker');
 $active->collect($attempt, static function (): never { throw new RuntimeException('Unexpected collection'); });
 $child = proc_open([PHP_BINARY, '-d', 'pcov.directory=/tmp', '-d', 'pcov.exclude=', '-r', <<<'CODE'
 require $argv[1];

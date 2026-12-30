@@ -25,3 +25,5 @@ Use `createBadges({icons, directory, denominator, allowUnavailable})` for metric
 Pass named collector summaries to `badges.metrics(collectors)`. Call `const save = badges.prepare({runner, tests, metrics})` before any report writes. This validates every metric and renders the whole set in memory. Once the report passes publication checks, call `save(directory)` to write the SVGs under `badges/`.
 
 Use `formatRatio({covered, total})` and `writeCompactBadge(directory, name, label, metric)` for compact line and statement badges with a 90% threshold. Labels are escaped and color decisions use unrounded ratios.
+
+Once the adapter verifies its report prerequisites, `publishSummary({summary, saveBadges, order, after, message})` writes the prepared artifacts in the declared `summary-first` or `badges-first` order. The optional `after` callback runs before clearing the active run marker. Compact SVG rendering can be installed with the reporting files alone.

@@ -151,6 +151,7 @@ docker() {
 const volumeDocker = `
 docker() {
     printf '%s\\n' "$*" >> calls
+    if [[ $1 == compose ]]; then cat > model; return 3; fi
     [[ "$1" == volume ]] || return 0
     [[ "$2" != "$FAIL" ]] || return 23
     case "$2" in
@@ -276,8 +277,7 @@ test('legacy installations without a pin cannot switch away from their saved dat
 test('a disposable runner probe checks existing ownership, never reserves and propagates an empty suite', t => {
     const f = workspace(t);
     const probe = volumeDocker + checkout + `
-runner() { printf '%s\\n' "$*" >> calls; return 3; }
-core_compose_runner_probe resolve_name check_owner runner "$@"`;
+core_compose_runner_probe resolve_name check_owner "$PWD" modules "$PWD/images.yaml" "$@"`;
     for (const [EXISTING, OWNER, expected] of [['', f.cwd, 3], ['demo_store', f.cwd, 3], ['demo_store', '/foreign', 1]]) {
         f.write('calls', '');
         const result = f.run(probe, ['node', 'discover.cjs'], {EXISTING, OWNER, FAIL: ''});
@@ -286,7 +286,20 @@ core_compose_runner_probe resolve_name check_owner runner "$@"`;
         assert.doesNotMatch(calls, /volume create/);
         assert.equal(calls.includes('volume inspect'), !!EXISTING);
         assert.equal(calls.includes('run --rm --no-deps -T runner node discover.cjs'), expected === 3);
+        if (expected === 3) {
+            assert.ok(calls.includes('compose --project-directory ' + f.cwd + ' -f - run'));
+            assert.match(f.read('model'), /extends:.*compose\.yaml.*runner/);
+            assert.match(f.read('model'), /modules:.*external: true/);
+            assert.match(f.read('model'), /read_only: true/);
+            assert.match(f.read('model'), /\.\/:\/workspace:ro/);
+            assert.match(f.read('model'), /modules:\/workspace\/node_modules:ro/);
+            assert.doesNotMatch(f.read('model'), /store/);
+        }
     }
+    f.write('images.yaml', 'services: {}');
+    f.write('calls', '');
+    assert.equal(f.run(probe, [], {EXISTING: '', OWNER: '', FAIL: ''}).status, 3);
+    assert.ok(f.read('calls').includes('-f - -f ' + f.cwd + '/images.yaml run'));
 });
 
 test('checked dispatch rejects malformed flags before mutation and preserves exact service arguments and status', t => {

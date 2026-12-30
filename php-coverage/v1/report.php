@@ -39,14 +39,18 @@ function writeReportFile(string $file, array $data, bool $pretty = true, bool $n
 /** Drain collection and verify the live deployment before publishing the native report. */
 function reportCoverage(callable $identity, bool $commands, bool $html = false, bool $attribution = false,
     array $omit = [], ?callable $beforeMerge = null, ?callable $drift = null, ?callable $validated = null,
-    string $directory = '/coverage', string $stateDirectory = '/pcov-state',
+    ?callable $failed = null, string $directory = '/coverage', string $stateDirectory = '/pcov-state',
     string $sourceRoot = '/source', string $runtimeRoot = '/var/www/html'): void
 {
     (new Collection($directory, $stateDirectory))->stop();
     $runData = json_decode(file_get_contents("$directory/run.json"), true, flags: JSON_THROW_ON_ERROR);
     $run = $runData['id'];
     $state = json_decode(file_get_contents("$directory/collector.json"), true, flags: JSON_THROW_ON_ERROR);
-    if ($beforeMerge) $beforeMerge($runData, $state['records'] ?? null);
+    if (!validId($run)) throw new RuntimeException('Invalid PHP coverage run');
+    $raw = "$directory/raw/php/$run";
+    if ($beforeMerge) $beforeMerge($runData, $raw);
+    $paths = requiredRecordPaths($raw, $state['records'] ?? null,
+        $failed ? static fn(array $errors) => $failed($runData, $errors) : null);
     $current = $identity()['identity'];
     if ($drift && $current['id'] !== $state['identity']['id']) {
         $drift($runData, $state['identity']['document'], $current['document']);
@@ -66,7 +70,7 @@ function reportCoverage(callable $identity, bool $commands, bool $html = false, 
             $requests[] = $metadata;
         }
     };
-    $result = mergeRecords("$directory/raw/php/$run", $run, $state, $current['id'], $onRecord);
+    $result = mergeRecordPaths($paths, $raw, $run, $state, $current['id'], $onRecord);
     publishManifest($state, $result);
     $merged = $result['merged'];
     $runner = ($runData['runner'] ?? 'cypress') === 'playwright' ? 'Playwright' : 'Cypress';

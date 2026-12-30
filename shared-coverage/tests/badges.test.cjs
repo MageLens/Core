@@ -63,3 +63,38 @@ test('compact badges use unrounded ratios for color, preserve dimensions and esc
     for (const value of [{covered: 0, total: 0}, {covered: 2, total: 1}, {covered: -1, total: 2}])
         assert.throws(() => compactBadge('X', value));
 });
+
+test('summary and badge order is explicit and the active marker survives publication errors', t => {
+    const {publishSummary} = require('@magelens/core/shared-coverage/v1');
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'publish '));
+    t.after(() => fs.rmSync(root, {force:true, recursive:true}));
+    for (const order of ['badges-first', 'summary-first']) {
+        const directory = path.join(root, order);
+        fs.mkdirSync(directory);
+        const marker = path.join(directory, '.active-run');
+        const summary = {run: 'abc', metrics: {}};
+        fs.writeFileSync(marker, summary.run);
+        const file = path.join(directory, 'summary.json');
+        const saveBadges = () => assert.equal(fs.existsSync(file), order === 'summary-first');
+        const after = () => {
+            assert.deepEqual(JSON.parse(fs.readFileSync(file)), summary);
+            assert.ok(fs.existsSync(marker));
+            throw Error('publication error');
+        };
+        assert.throws(() => publishSummary({summary, directory, order, saveBadges, after}), /publication error/);
+        assert.ok(fs.existsSync(marker));
+        fs.unlinkSync(file);
+        publishSummary({summary, directory, order, saveBadges, message:'verified'});
+        assert.ok(!fs.existsSync(marker));
+    }
+});
+
+test('standalone compact rendering needs no browser or command installation', t => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'report-only '));
+    t.after(() => fs.rmSync(root, {force:true, recursive:true}));
+    for (const dir of ['lib', 'templates']) fs.cpSync(path.resolve(__dirname, '..', dir), path.join(root,dir), {recursive:true});
+    fs.mkdirSync(path.join(root, 'node_modules'));
+    fs.cpSync(path.resolve(__dirname, '../../node_modules/mustache'), path.join(root, 'node_modules/mustache'), {recursive:true});
+    const {compactBadge} = require(path.join(root, 'lib/index.cjs'));
+    assert.match(compactBadge('Measured', {covered:1,total:2}),/50\.00%/);
+});

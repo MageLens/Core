@@ -31,6 +31,25 @@ function inventoryDigest(array $files): string
     return hash('sha256', json_encode(pcov_manifest_source_inventory($files), JSON_THROW_ON_ERROR));
 }
 
+/** Fingerprint the common runtime inputs and adapter-defined file groups. */
+function deploymentIdentity(string $root, array $scope, array $sources, array $inventories, array $attributes = []): array
+{
+    $inventories['coverage_config'] = [
+        ...$inventories['coverage_config'], __FILE__, __DIR__ . '/collection.php', __DIR__ . '/records.php',
+    ];
+    $deployment = [
+        'application_revision' => hash_file('sha256', "$root/composer.json"),
+        'dependency_lock' => hash_file('sha256', "$root/composer.lock"),
+        'source_tree' => inventoryDigest($sources),
+    ];
+    return [
+        'scope' => pcov_manifest_source_inventory($scope),
+        'identity' => pcov_manifest_environment_identity(
+            $deployment + array_map(inventoryDigest(...), $inventories) + $attributes
+        ),
+    ];
+}
+
 function prepareManifest(array $state, string $directory = '/coverage', string $stateDirectory = '/pcov-state'): void
 {
     $id = $state['identity']['id'];

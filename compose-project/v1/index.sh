@@ -213,12 +213,31 @@ core_dispatch_compose() {
     "$3" "${@:4}"
 }
 
-# The adapter supplies the Compose invocation and a runner service with no
-# database mounts. Only Core selects the disposable command and check policy.
+# Compose v2 can create every named volume in the input model even for
+# run --no-deps. Extend only the installed runner. Its dependencies must
+# already exist and no application volume is part of this model.
 core_compose_runner_probe() {
+    local root=$3 modules=$4 images=$5
+    local files=(-f -)
     "$1" '' || return 1
     "$2" '' || return 1
-    "$3" run --rm --no-deps -T runner "${@:4}"
+    [[ "$modules" =~ ^[a-z][a-z0-9_-]*$ ]] || return 1
+    if [[ -n "$images" && -f "$images" ]]; then files+=(-f "$images"); fi
+    docker compose --project-directory "$root" "${files[@]}" run --rm --no-deps -T runner "${@:6}" <<YAML
+services:
+  runner:
+    extends: {file: compose.yaml, service: runner}
+    network_mode: none
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777
+    volumes:
+      - ./:/workspace:ro
+      - ./.runtime:/workspace/.runtime
+      - $modules:/workspace/node_modules:ro
+volumes:
+  $modules: {external: true, name: "\${COMPOSE_PROJECT_NAME}_$modules"}
+YAML
 }
 
 core_verify_compose_containers() {
