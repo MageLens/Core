@@ -1,0 +1,356 @@
+// Copyright (c)  MageLens
+// SPDX-License-Identifier: Elastic-2.0
+// License: see LICENSE in the repository root.
+
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const fs = require('node:fs');
+const {execFileSync, spawnSync} = require('node:child_process');
+const api = require.resolve('@magelens/core/coverage-command/v1');
+const cli = path.resolve(path.dirname(require.resolve('playwright/package.json')), require('playwright/package.json').bin.playwright);
+
+function workspace(t) {
+    const cwd = fs.mkdtempSync(path.join(__dirname, 'suite [1] '));
+    t.after(() => fs.rmSync(cwd, {force: true, recursive: true}));
+    const write = (file, value = '') => fs.writeFileSync(path.join(cwd, file), value);
+    function run(script, code = 0) {
+        const result = spawnSync(process.execPath, ['-e', 'const api=require(process.env.API);' + script], {
+            cwd, encoding: 'utf8', env: {...process.env, API: api, PLAYWRIGHT_JUNIT_OUTPUT_FILE: 'result.xml'}
+        });
+        assert.equal(result.status, code, result.stderr + result.stdout);
+        return result;
+    }
+    function execute(args = [], code = 0, env = {}) {
+        return run(`api.executeSuite('playwright','selection',{native:true,directory:'.',
+            args:${JSON.stringify(args)},env:${JSON.stringify(env)},load:{resolve:()=>${JSON.stringify(cli)}}})`, code);
+    }
+    return {cwd, write, run, execute};
+}
+
+test('Playwright only evaluates selected project members and preserves grep and grepInvert', t => {
+    const {cwd, run, write, execute} = workspace(t);
+    write('playwright.config.cjs', `module.exports = {workers:1, projects:[
+        {name:'a', testMatch:'**/*.spec.js', grep:/keep/, grepInvert:/never/},
+        {name:'b', testMatch:'**/other.spec.js'}]};`);
+    write('chosen [1].spec.js', `const {test}=require('playwright/test');
+        test('keep', ({}, info)=>require('node:fs').writeFileSync('executed', info.project.name));
+        test('keep never', ()=>{throw Error('inverted')});`);
+    write('other.spec.js', "require('playwright/test').test('other', ()=>{});");
+    run("api.discoverSuite('playwright','selection')");
+    assert.equal(fs.existsSync(path.join(cwd, 'executed')), false);
+    write('added.spec.js', "throw Error('must never import this file')");
+    execute();
+    assert.equal(fs.readFileSync(path.join(cwd, 'executed'), 'utf8'), 'a');
+    fs.renameSync(path.join(cwd, 'other.spec.js'), path.join(cwd, 'renamed.spec.js'));
+    assert.match(run("api.executeSuite('playwright','selection',{native:true,directory:'.'})", 1).stderr, /ENOENT/);
+});
+
+test('Playwright discovery exits 3 before mutation when only opt-in tests exist', t => {
+    const {cwd, write, run} = workspace(t);
+    write('playwright.config.cjs', `module.exports={projects:[
+        {name:'extra',default:false},{name:'normal',testMatch:'**/absent.spec.js'}]};`);
+    write('extra.spec.js', "throw Error('must never import opt-in tests');");
+    write('playwright-results.json', 'previous');
+    const result = run("api.discoverSuite('playwright','selection')", 3);
+    assert.match(result.stdout, /No Playwright tests/);
+    assert.equal(fs.existsSync(path.join(cwd, 'selection')), false);
+    assert.equal(fs.readFileSync(path.join(cwd, 'playwright-results.json'), 'utf8'), 'previous');
+});
+
+test('Playwright skips opt-in projects but includes required setup and teardown in configuration order', t => {
+    const {cwd, write, run, execute} = workspace(t);
+    write('playwright.config.cjs', `module.exports={workers:1,projects:[
+        {name:'extra',default:false,testMatch:'**/extra.spec.js'},
+        {name:'main',testMatch:'**/main.spec.js',dependencies:['setup']},
+        {name:'setup',default:false,testMatch:'**/setup.spec.js',teardown:'cleanup'},
+        {name:'cleanup',default:false,testMatch:'**/cleanup.spec.js'}]};`);
+    write('extra.spec.js', "throw Error('must never import opt-in tests');");
+    for (const name of ['main', 'setup', 'cleanup'])
+        write(name + '.spec.js', `require('playwright/test').test('${name}',()=>require('node:fs').appendFileSync('calls','${name} '));`);
+    run("api.discoverSuite('playwright','selection')");
+    execute();
+    const selection = JSON.parse(fs.readFileSync(path.join(cwd, 'selection'), 'utf8'));
+    assert.deepEqual(selection.specs, ['cleanup.spec.js', 'main.spec.js', 'setup.spec.js']);
+    assert.deepEqual(selection.projects.map(project => project.name), ['main', 'setup', 'cleanup']);
+    assert.equal(fs.readFileSync(path.join(cwd, 'calls'), 'utf8'), 'setup main cleanup ');
+});
+
+test('Playwright requires every project even when the file inventory is unchanged', t => {
+    const {run, write, execute} = workspace(t);
+    write('playwright.config.cjs', "module.exports={workers:1,projects:[{name:'a'},{name:'b'}]}");
+    write('shared.spec.js', "require('playwright/test').test('shared', ()=>{});");
+    run("api.discoverSuite('playwright','selection')");
+    execute();
+    run(`const report = require('./playwright-results.json');
+        const selection = api.selectedSuite('selection','playwright');
+        report.projects.pop();
+        require('node:assert/strict').throws(()=>api.checkResults(selection,report,selection.id), /Playwright project/);`);
+});
+
+for (const filter of ['grep', 'grepInvert']) {
+    test('Playwright rejects changed ' + filter + ' expressions before importing tests', t => {
+        const {cwd, write, run, execute} = workspace(t);
+        const settings = filter === 'grep' ? 'grep: [changed ? /keep/ : /keep/i, /other/]' :
+            'projects: [{name:"one", grepInvert: changed ? /exclude/ : /unrelated/}]';
+        write('playwright.config.cjs', `const changed = process.env.FILTER_CHANGED === 'yes';
+            module.exports = {${settings}};`);
+        write('one.spec.js', "require('node:fs').writeFileSync('imported',''); require('playwright/test').test('keep', ()=>{});");
+        write('two.spec.js', "require('playwright/test').test('KEEP exclude', ()=>{throw Error('failure')});");
+        run("process.env.FILTER_CHANGED='no'; api.discoverSuite('playwright','selection')");
+        const result = execute([], 1, {FILTER_CHANGED: 'yes'});
+        assert.match(result.stderr + result.stdout, /Playwright filters changed/);
+        assert.equal(fs.existsSync(path.join(cwd, 'imported')), false);
+    });
+}
+
+for (const [change, settings] of [
+    ['removed', "tag:changed ? undefined : '@all', projects:[{name:'a', grep:/@all|keep/}]"],
+    ['added', "tag:changed ? '@skip' : undefined, grepInvert:/@skip fails/"],
+    ['reordered', "tag:changed ? ['@b','@a'] : ['@a','@b'], grep:/@a @b|keep/"]
+]) {
+    test('Playwright rejects ' + change + ' global tags before they hide a failing spec', t => {
+        const {cwd, write, run, execute} = workspace(t);
+        write('playwright.config.cjs', `const changed = process.env.CHANGE_TAGS === 'yes';
+            module.exports = {${settings}};`);
+        write('one.spec.js', "require('node:fs').writeFileSync('imported',''); require('playwright/test').test('keep', ()=>{});");
+        write('two.spec.js', "require('playwright/test').test('fails', ()=>{throw Error('failure')});");
+        run("process.env.CHANGE_TAGS='no'; api.discoverSuite('playwright','selection')");
+        const result = execute([], 1, {CHANGE_TAGS: 'yes'});
+        assert.match(result.stderr + result.stdout, /Playwright filters changed: tag/);
+        assert.equal(fs.existsSync(path.join(cwd, 'imported')), false);
+    });
+}
+
+for (const rule of ['testIgnore', 'testDir', '.gitignore']) {
+    test('Playwright runs the saved failing spec after changes to ' + rule, t => {
+        const {cwd, write, run, execute} = workspace(t);
+        fs.mkdirSync(path.join(cwd, 'specs', 'passing'), {recursive: true});
+        write('playwright.config.cjs', `const change = process.env.CHANGE_RULE;
+            module.exports = {workers:1, testDir:change === 'testDir' ? '.' : 'specs', respectGitIgnore:true,
+                testIgnore:change === 'testIgnore' ? '**/failure.spec.js' : '**/excluded.spec.js',
+                projects:[{name:'a', grep:/included pass|^a failure[.]spec[.]js/,
+                    testDir:change === 'testDir' ? 'specs/passing' : 'specs'}]};`);
+        write('specs/passing/pass.spec.js', "require('playwright/test').test('included pass', ()=>{});");
+        write('specs/failure.spec.js', "require('playwright/test').test('included failure', ()=>{throw Error('saved failure')});");
+        write('specs/excluded.spec.js', "throw Error('excluded at discovery');");
+        run("delete process.env.CHANGE_RULE; api.discoverSuite('playwright','selection')");
+        if (rule === '.gitignore') write('specs/.gitignore', 'failure.spec.js\n');
+        const result = execute([], 1, {CHANGE_RULE: rule});
+        assert.match(result.stdout + result.stderr, /saved failure/);
+        const report = JSON.parse(fs.readFileSync(path.join(cwd, 'playwright-results.json'), 'utf8'));
+        assert.equal(report.totalPassed, 1);
+        assert.equal(report.totalFailed, 1);
+        assert.deepEqual(report.projects, [{name: 'a', specs: ['specs/failure.spec.js', 'specs/passing/pass.spec.js']}]);
+    });
+}
+
+test('filtered Playwright runs replace the previous plan in the results directory', t => {
+    const {cwd, run, write, execute} = workspace(t);
+    write('playwright.config.cjs', `module.exports={tag:process.env.TAG_ARRAY ? ['@all'] : '@all',
+        projects:[{name:'a',grep:/@all/},{name:'b',grep:/omit/}]}`);
+    write('shared.spec.js', "require('playwright/test').test('keep', ()=>{});");
+    run("delete process.env.TAG_ARRAY; api.discoverSuite('playwright','selection')");
+    execute([], 0, {TAG_ARRAY: 'yes'});
+    execute();
+    const plan = JSON.parse(fs.readFileSync(path.join(cwd, 'playwright-selection.json'), 'utf8'));
+    assert.deepEqual(plan.projects, [{name: 'a', specs: ['shared.spec.js']}, {name: 'b', specs: []}]);
+    assert.match(execute(['--project=a'], 1).stderr, /Playwright argument.*--project/);
+});
+
+for (const [label, args] of [['positional filter', ['passing.spec.js']], ['grep', ['--grep', 'passes']], ['focus', []]]) {
+    test('configured Playwright grep cannot hide a failing spec through ' + label, t => {
+        const {run, write, execute} = workspace(t);
+        write('playwright.config.cjs', "module.exports={forbidOnly:false,projects:[{name:'a',grep:/included/}]}");
+        write('passing.spec.js', `require('playwright/test').test${args.length ? '' : '.only'}('included passes', ()=>{});`);
+        write('failing.spec.js', "require('playwright/test').test('included fails', ()=>{throw Error('failure')});");
+        run("api.discoverSuite('playwright','selection')");
+        const result = execute(args, 1);
+        assert.match(result.stderr + result.stdout, args.length ? /Playwright argument/ : /forbid.only|\.only/i);
+    });
+}
+
+test('Playwright rejects selection overrides before replacing results or launching the CLI', t => {
+    const {write, run} = workspace(t);
+    write('playwright.config.cjs', 'module.exports={grep:/included/}');
+    write('one.spec.js');
+    write('playwright-results.json', 'previous');
+    run("api.discoverSuite('playwright','selection')");
+    run(`const assert = require('node:assert/strict');
+        (async () => {
+            for (const args of [['-g', 'title'], ['-Gtitle'], ['--grep-invert=title'], ['--shard=1/2'],
+                ['--only-changed'], ['--last-failed'], ['--test-list=list'], ['--config=other'], ['--','one']]) {
+                await assert.rejects(api.executeSuite('playwright','selection',{native:true,directory:'.',args}), /Playwright argument/);
+            }
+            assert.equal(require('node:fs').readFileSync('playwright-results.json','utf8'),'previous');
+        })();`);
+});
+
+test('recorded outcomes validate an embedded selection without a separate selection ID', t => {
+    const {run, write} = workspace(t);
+    write('cypress.config.cjs', "module.exports={e2e:{specPattern:'one.cy.js'}}");
+    write('one.cy.js');
+    run("api.discoverSuite('cypress','selection')");
+    run(`const assert = require('node:assert/strict');
+        const selection = api.selectedSuite('selection','cypress');
+        const run = {id:'run', runner:'cypress', selection};
+        const results = {schema:1, runner:'cypress', run:'run', status:'finished',
+            specs:[{path:'one.cy.js', tests:1}], tests:[{status:'passed'}],
+            totalTests:1, totalPassed:1, totalSkipped:0, totalFailed:0, totalPending:0};
+        assert.equal(api.recordedOutcome('selection',run,results).status,'passed');
+        run.selection = {...selection, id:'other'};
+        assert.throws(()=>api.recordedOutcome('selection',run,results), /inventory changed/);
+        delete run.selection;
+        require('node:fs').writeFileSync('legacy', JSON.stringify({schema:1,runner:'cypress',specs:selection.specs}));
+        assert.equal(api.recordedOutcome('legacy',run,results).status,'passed');`);
+});
+
+test('Playwright resolves inherited and project snapshot directories from the checkout', t => {
+    const {cwd, write, run, execute} = workspace(t);
+    for (const name of ['inherited', 'custom']) {
+        fs.mkdirSync(path.join(cwd, name));
+        write(name + '/message.txt', name);
+    }
+    write('playwright.config.cjs', `module.exports={workers:1,updateSnapshots:'none',snapshotDir:'inherited',
+        snapshotPathTemplate:'{snapshotDir}/{arg}{ext}',projects:[{name:'inherited'},{name:'custom',snapshotDir:'custom'}]};`);
+    write('message.spec.js', `const {test,expect}=require('playwright/test');
+        test('message',({},info)=>expect(info.project.name).toMatchSnapshot('message.txt'));`);
+    run("api.discoverSuite('playwright','selection')");
+    execute();
+});
+
+test('Playwright resolves snapshot templates and screenshot styles from the checkout', t => {
+    const {cwd, write, run, execute} = workspace(t);
+    for (const name of ['inherited', 'custom']) {
+        fs.mkdirSync(path.join(cwd, name));
+        write(name + '/message.txt', name);
+    }
+    write('playwright.config.cjs', `const paths=(name,stylePath)=>({
+        snapshotPathTemplate:name+'/{arg}{ext}',
+        expect:{toHaveScreenshot:{pathTemplate:name+'/screens/{arg}{ext}',stylePath},
+            toMatchAriaSnapshot:{pathTemplate:name+'/aria/{arg}{ext}'}}});
+        module.exports={workers:1,updateSnapshots:'none',...paths('inherited','one.css'),
+            projects:[{name:'inherited'},{name:'custom',...paths('custom',['one.css','two.css'])}]};`);
+    write('message.spec.js', `const {test,expect}=require('playwright/test');
+        test('message',({},info)=>{
+            const name=info.project.name;
+            expect(name).toMatchSnapshot('message.txt');
+            for (const [kind,dir,file] of [['screenshot','screens','one.png'],['aria','aria','one.aria.yml']])
+                expect(info.snapshotPath(file,{kind})).toBe(require('path').resolve(name,dir,file));
+        });`);
+    run("api.discoverSuite('playwright','selection')");
+    run(`process.env.CORE_SELECTION='selection';
+        const path=require('path'), assert=require('assert/strict');
+        const config=require(path.join(path.dirname(process.env.API),'playwright.config.cjs'));
+        assert.equal(config.expect.toHaveScreenshot.stylePath,path.resolve('one.css'));
+        assert.deepEqual(config.projects[1].expect.toHaveScreenshot.stylePath,[path.resolve('one.css'),path.resolve('two.css')]);`);
+    execute();
+});
+
+test('Playwright resolves bare setup and teardown filenames from the checkout', t => {
+    const {cwd, write, run, execute} = workspace(t);
+    write('playwright.config.cjs', "module.exports={globalSetup:'setup.cjs',globalTeardown:['teardown.cjs']};");
+    write('setup.cjs', "module.exports=async()=>require('node:fs').writeFileSync('calls','setup');");
+    write('teardown.cjs', "module.exports=async()=>require('node:fs').appendFileSync('calls',' teardown');");
+    write('one.spec.js', "require('playwright/test').test('one',()=>require('node:fs').appendFileSync('calls',' test'));");
+    run("api.discoverSuite('playwright','selection')");
+    execute();
+    assert.equal(fs.readFileSync(path.join(cwd, 'calls'), 'utf8'), 'setup test teardown');
+});
+
+for (const scope of ['top-level', 'project']) test('Playwright starts ' + scope + ' web servers relative to the original configuration', t => {
+    const {cwd, run, write, execute} = workspace(t);
+    fs.mkdirSync(path.join(cwd, 'server'));
+    const start = "console.log('ready'); setInterval(()=>{},1000);";
+    write('start.cjs', start);
+    write('server/second.cjs', start);
+    write('playwright.config.cjs', `const server={command:'node start.cjs',wait:{stdout:/ready/},timeout:5000};
+        const webServer=[server,{...server,command:'node second.cjs',cwd:'server'}];
+        module.exports=${scope === 'project' ? "{projects:[{name:'a',webServer}]}" : '{webServer}'};`);
+    write('server.spec.js', "require('playwright/test').test('ready', ()=>{});");
+    run("api.discoverSuite('playwright','selection')");
+    execute(['--output=artifacts', '--workers', '1']);
+});
+
+test('native exclusions survive explicit replacement and checkout metacharacters stay literal', t => {
+    const {run, write} = workspace(t);
+    for (const runner of ['cypress', 'playwright']) {
+        const config = runner === 'cypress' ? "{e2e:{specPattern:'wrong.js',excludeSpecPattern:'omit.js'}}"
+            : "{testMatch:'**/wrong.js',testIgnore:'**/omit.js'}";
+        write(runner + '.config.cjs', 'module.exports=' + config);
+        write('coverage.config.json', JSON.stringify({tests: {[runner]: ['*.js']}}));
+        write('omit.js', 'throw Error()');
+        write('one [a],{x}!.js', 'throw Error()');
+        run(`api.discoverSuite('${runner}','${runner}')`);
+        run(`const {specs}=api.selectedSuite('${runner}','${runner}');
+            require('assert').deepStrictEqual(specs,['one [a],{x}!.js']);`);
+        if (runner === 'cypress') {
+            run(`process.env.CORE_PROJECT_ROOT=process.cwd(); process.env.CORE_SELECTION='cypress';
+                const {e2e}=require(require('path').join(require('path').dirname(process.env.API),'cypress.config.cjs'));
+                require('fs').writeFileSync('one a,x!.js','');
+                require('assert').deepStrictEqual(require('globby').sync(e2e.specPattern),['one [a],{x}!.js']);
+                require('fs').unlinkSync('one a,x!.js');`);
+        }
+        write('one [a],{x}!.js', 'different');
+        assert.match(run(`api.selectedSuite('${runner}','${runner}')`, 1).stderr, /stale/);
+    }
+});
+
+test('architecture checks catch a renamed partial implementation outside entry points', t => {
+    const {checkArchitecture} = require('@magelens/core/coverage-command/v1/contract');
+    const {cwd, write} = workspace(t);
+    const code = fs.readFileSync(path.join(path.dirname(api), 'execution.cjs'), 'utf8');
+    const altered = code.slice(code.indexOf('function fingerprint'), code.indexOf('function discoverSuite'))
+        .replaceAll('hash', 'sum').replaceAll('selection', 'inventory').replace(/\s+/g, ' ');
+    const git = (...args) => execFileSync('git', args, {cwd});
+    git('init', '--quiet');
+    fs.mkdirSync(path.join(cwd, 'lib'));
+    write('lib/discovery.cjs', altered);
+    git('add', 'lib/discovery.cjs');
+    assert.throws(() => checkArchitecture(cwd), /Shared control flow.*lib\/discovery.cjs/);
+    write('lib/discovery.cjs', "module.exports=require('@magelens/core/coverage-command/v1').discoverSuite;");
+    write('lib/discovery.test.cjs', altered);
+    git('add', 'lib/discovery.test.cjs');
+    checkArchitecture(cwd);
+    write('lib/nested.mjs', 'cypress.run({});');
+    git('add', 'lib/nested.mjs');
+    assert.throws(() => checkArchitecture(cwd), /Local runner implementation in lib\/nested.mjs/);
+});
+
+test('publication validates run identity, request, optional command and collector totals together', () => {
+    const {checkCollection} = require(api);
+    const request = {mode: 'hit-only'};
+    const php = {run: 'current', requests: [request], commands: [request], collection: 'manifest', covered: 1, total: 2};
+    const check = (change = {}, extra = {}) => checkCollection({id: 'current'}, {...php, ...change},
+        {total: {statements: {covered: 0, total: 0}}}, extra);
+    check({commands: undefined});
+    check({}, {commands: 1});
+    for (const change of [{run: 'stale'}, {requests: []}, {requests: [{}]}, {covered: 3}]) assert.throws(() => check(change));
+    assert.throws(() => check({commands: [{}]}, {commands: 1}), /native hit-only/);
+    assert.throws(() => check({}, {commands: 2}), /CLI PHP/);
+    assert.throws(() => check({}, {totals: [{covered: NaN, total: 3}]}), /Invalid coverage totals/);
+});
+
+test('collection requires an identified run and arrays of PHP evidence outside manifest mode', () => {
+    const {checkCollection} = require(api);
+    const check = (id, requests, commands = []) => checkCollection({id}, {run: id, requests, commands, covered: 1, total: 1},
+        {total: {statements: {covered: 1, total: 1}}}, {commands: commands.length});
+    check('current', [{}]);
+    for (const id of [undefined, null, '', '  ', 1]) assert.throws(() => check(id, [{}]));
+    for (const records of ['x', {length: 1}, [null]]) {
+        assert.throws(() => check('current', records));
+        assert.throws(() => check('current', [{}], records));
+    }
+});
+
+test('result files use adapter rendering only after every output is valid', t => {
+    const {cwd} = workspace(t);
+    const {writeResultBadges} = require(api);
+    const options = {runner: 'cypress', tests: {count: 1}, metrics: {lines: {percent: 25}},
+        suiteBadge: tests => String(tests.count), badge: (type, percent) => type + percent};
+    assert.throws(() => writeResultBadges({...options, metrics: {'../bad': {}}}, cwd), /Invalid badge/);
+    assert.ok(!fs.existsSync(path.join(cwd, 'badges')));
+    writeResultBadges(options, cwd);
+    assert.equal(fs.readFileSync(path.join(cwd, 'badges/cypress.svg'), 'utf8'), '1');
+    assert.equal(fs.readFileSync(path.join(cwd, 'badges/lines.svg'), 'utf8'), 'lines25');
+});

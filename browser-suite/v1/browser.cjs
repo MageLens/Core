@@ -28,8 +28,14 @@ function visitWarmupPages() {
     }
 }
 
+function registerCypressWarmup(options = {}) {
+    describe('Storefront warm-up', options, () => {
+        it('loads the homepage and fixture pages with their dynamic assets', visitWarmupPages);
+    });
+}
+
 // Install only in the dedicated warm-up support file. Leave application exceptions fatal.
-function installCypressWarmup({initialize, inspect, checkReady, onReady} = {}) {
+function installCypressWarmup({initialize, inspect, checkReady, onReady, requireModules = false} = {}) {
     let win, lastActivity, requests, failedRequests;
 
     function snapshot() {
@@ -38,6 +44,7 @@ function installCypressWarmup({initialize, inspect, checkReady, onReady} = {}) {
             page: win?.location.href,
             pendingRequests: [...requests].map(request => ({...request, elapsedMs: now - request.startedAt})),
             failedRequests, quietForMs: now - lastActivity,
+            ...(requireModules ? {pendingModules: pendingModules(win)} : {}),
             ...inspect?.(win)
         };
     }
@@ -76,6 +83,7 @@ function installCypressWarmup({initialize, inspect, checkReady, onReady} = {}) {
             win = current;
             const state = snapshot();
             expect(current.document.readyState, 'document loaded').to.equal('complete');
+            if (requireModules) expect(state.pendingModules, 'RequireJS components and templates resolved').to.deep.equal([]);
             checkReady?.(state, current);
             expect(state.pendingRequests, 'browser requests completed').to.deep.equal([]);
             expect(state.quietForMs, 'no new requests for one second').to.be.at.least(1000);
@@ -91,4 +99,4 @@ function installCypressWarmup({initialize, inspect, checkReady, onReady} = {}) {
     });
 }
 
-module.exports = {disablePageTransitions, pendingModules, installCypressWarmup, visitWarmupPages};
+module.exports = {disablePageTransitions, pendingModules, installCypressWarmup, registerCypressWarmup, visitWarmupPages};

@@ -20,12 +20,20 @@ class NoSpecsError extends Error {
     }
 }
 
+function isCheckoutPath(file) {
+    return typeof file === 'string' && file !== '.runtime' && !file.startsWith('.runtime/') && !/[\\:\x00-\x1f]/.test(file)
+        && !file.split('/').some(part => !part || part === '.' || part === '..' || part === 'node_modules');
+}
+
 function checkPath(file) {
-    if (typeof file !== 'string' || file.startsWith('.runtime/') || /[\\:\x00-\x1f]/.test(file)
-        || !specExtensions.some(extension => file.endsWith('.' + extension))
-        || file.split('/').some(part => !part || part === '.' || part === '..' || part === 'node_modules')) {
+    if (!isCheckoutPath(file) || !specExtensions.some(extension => file.endsWith('.' + extension))) {
         throw new Error('Invalid browser spec path: ' + file);
     }
+}
+
+function checkTestDirectory(directory) {
+    if (directory !== undefined && directory !== '.' && !isCheckoutPath(directory))
+        throw new Error('Invalid Playwright test directory: ' + directory);
 }
 
 function checkedFile(root, file) {
@@ -90,24 +98,58 @@ function playwrightSpecMatch({root = process.cwd(), config, defaults} = {}) {
 }
 
 // Use the runner's file matcher without evaluating tests before fixtures exist.
-async function playwrightSelection({root = process.cwd(), configFile = 'playwright.config.cjs', load = require} = {}) {
+async function playwrightSelection({root = process.cwd(), configFile = 'playwright.config.cjs', load = require, config: coverage = {}, exclude = [], snapshot = false} = {}) {
     const base = fs.realpathSync(root);
     const {configLoader, config: {defaultGrep}} = load('playwright/lib/common');
     const {projectUtils} = load('playwright/lib/runner');
     const config = await configLoader.loadConfigFromFile(path.resolve(base, configFile));
+    const relativeDir = directory => path.relative(base, directory).split(path.sep).join('/') || '.';
+    const override = validateConfig(coverage).tests?.playwright && playwrightSpecMatch({root: base, config: coverage});
+    const ignored = exclude.length ? playwrightSpecMatch({root: base, config: {tests: {playwright: exclude}}}) : [];
+    // Include opt-in dependencies and teardowns, but keep configuration order for reporting.
+    const active = projectUtils.buildProjectsClosure(projectUtils.filterProjects(config.projects));
+    const projects = [], skippedProjects = [];
     const cache = new Map(), files = new Set(), required = new Set();
-    for (const project of config.projects) {
-        const {grep, grepInvert} = project.project;
+    for (const [index, project] of config.projects.entries()) {
+        if (!active.has(project)) {
+            skippedProjects.push(index);
+            continue;
+        }
+        if (override) project.project.testMatch = override;
+        if (ignored.length) project.project.testIgnore = [].concat(project.project.testIgnore || [], ignored);
+        const {grep, grepInvert, name} = project.project;
+        const members = [];
+        const filtered = grep !== defaultGrep || !!grepInvert;
+        const entry = {name, specs: members};
+        if (snapshot) entry.testDir = relativeDir(project.project.testDir);
+        if (filtered) {
+            entry.filtered = true;
+            // JSON alone loses RegExp sources and flags from the selection digest.
+            if (grep !== defaultGrep) entry.grep = [].concat(grep).map(String);
+            if (grepInvert) entry.grepInvert = [].concat(grepInvert).map(String);
+        }
+        projects.push(entry);
         for (const file of await projectUtils.collectFilesForProject(project, cache)) {
             const spec = checkedFile(base, file);
+            members.push(spec);
             files.add(spec);
-            if (grep === defaultGrep && !grepInvert) required.add(spec);
+            if (!filtered) required.add(spec);
         }
+        members.sort();
     }
-    if (!files.size) throw new NoSpecsError('playwright', [configFile]);
+    if (!files.size) throw new NoSpecsError('playwright', coverage.tests?.playwright ?? [configFile]);
     const specs = [...files].sort();
     const selection = {schema: 1, runner: 'playwright', specs};
-    if (required.size !== files.size) selection.grepSpecs = specs.filter(file => !required.has(file));
+    if (snapshot) {
+        // Grep titles include root-relative paths and the global tags in order.
+        selection.rootDir = relativeDir(config.config.rootDir);
+        selection.tags = [...config.config.tags];
+        selection.projects = projects;
+        if (skippedProjects.length) selection.skippedProjects = skippedProjects;
+    }
+    // A project may filter a shared file even when the file union cannot shrink.
+    if (required.size !== files.size || (snapshot && projects.some(project => project.filtered)))
+        selection.grepSpecs = specs.filter(file => !required.has(file));
     return selection;
 }
 
@@ -118,10 +160,38 @@ function checkSelection(selection, runner) {
         throw new Error('Invalid browser spec selection');
     }
     selection.specs.forEach(checkPath);
-    const {grepSpecs} = selection;
+    const {grepSpecs, tags} = selection;
+    if (tags !== undefined && (runner !== 'playwright' || !Array.isArray(tags)
+        || tags.some(tag => typeof tag !== 'string' || !tag.startsWith('@')))) {
+        throw new Error('Invalid Playwright tags');
+    }
     if (grepSpecs !== undefined && (runner !== 'playwright' || !Array.isArray(grepSpecs)
         || new Set(grepSpecs).size !== grepSpecs.length || grepSpecs.some(file => !selection.specs.includes(file)))) {
         throw new Error('Invalid Playwright grep selection');
+    }
+    if (selection.projects !== undefined) {
+        const union = new Set();
+        if (runner !== 'playwright' || !Array.isArray(selection.projects)) throw new Error('Invalid project selection');
+        const {skippedProjects = []} = selection;
+        if (!Array.isArray(skippedProjects) || skippedProjects.some((index, i) => !Number.isSafeInteger(index) ||
+            index < 0 || index >= selection.projects.length + skippedProjects.length || (i && index <= skippedProjects[i - 1])))
+            throw new Error('Invalid skipped Playwright projects');
+        checkTestDirectory(selection.rootDir);
+        for (const {name, specs, testDir, filtered, grep, grepInvert} of selection.projects) {
+            checkTestDirectory(testDir);
+            if (typeof name !== 'string' || !Array.isArray(specs) || new Set(specs).size !== specs.length ||
+                (filtered !== undefined && typeof filtered !== 'boolean'))
+                throw new Error('Invalid project selection');
+            if (testDir && testDir !== '.' && specs.some(file => !file.startsWith(testDir + '/')))
+                throw new Error('Playwright spec outside saved test directory');
+            for (const patterns of [grep, grepInvert]) {
+                if (patterns !== undefined && (!filtered || !Array.isArray(patterns) || patterns.some(re => typeof re !== 'string')))
+                    throw new Error('Invalid Playwright project filters');
+            }
+            specs.forEach(file => union.add(file));
+        }
+        if (union.size !== selection.specs.length || selection.specs.some(file => !union.has(file)))
+            throw new Error('Inconsistent project selection');
     }
     return selection;
 }
@@ -148,7 +218,19 @@ async function discoverForCommand(file, discover) {
     }
 }
 
-function expectedSpecs(selection, {root = process.cwd(), run, plan} = {}) {
+function checkProjects(expected, actual, allowFiltering = false) {
+    if (!Array.isArray(actual) || actual.length !== expected.length)
+        throw new Error('Playwright project inventory changed');
+    for (const [index, project] of expected.entries()) {
+        const entry = actual[index];
+        const remaining = new Set(project.specs);
+        if (entry?.name !== project.name || !Array.isArray(entry.specs) ||
+            entry.specs.some(file => !remaining.delete(file)) || (remaining.size && !(allowFiltering && project.filtered)))
+            throw new Error('Playwright project inventory changed: ' + project.name);
+    }
+}
+
+function expectedSpecs(selection, {root = process.cwd(), run, plan, report} = {}) {
     checkSelection(selection, selection.runner);
     const {runner, specs, grepSpecs} = selection;
     root = path.resolve(root);
@@ -163,21 +245,29 @@ function expectedSpecs(selection, {root = process.cwd(), run, plan} = {}) {
             if (!filtered.has(file)) throw new Error('Missing unfiltered Playwright spec: ' + file);
             checkedFile(root, file);
         }
-        return plan.specs;
+        if (selection.projects) checkProjects(selection.projects, plan.projects, true);
     }
-    return specs;
+    const expected = grepSpecs !== undefined ? plan : selection;
+    if (selection.projects && report) {
+        checkProjects(expected.projects, report.projects);
+        const memberships = expected.projects.reduce((sum, project) => sum + project.specs.length, 0);
+        if (report.totalTests < memberships) throw new Error('Playwright project counts exceed test results');
+    }
+    return expected.specs;
 }
 
 function selectionOutcome(selection, report, {root = process.cwd(), run, plan} = {}) {
     const {runner} = selection;
     if (runner !== report.runner) throw new Error('Unexpected browser runner');
     if (run !== undefined && report.run !== run) throw new Error('Unexpected browser run');
-    const expected = expectedSpecs(selection, {root, run, plan});
+    const expected = expectedSpecs(selection, {root, run, plan, report});
     const absolute = file => typeof file === 'string' ? path.resolve(root, file) : file;
     const executed = report.specs?.map(spec => runner === 'cypress'
         ? {...spec, path: absolute(spec?.path)} : absolute(spec));
     return testOutcome({...report, specs: executed}, {expectedSpecs: expected.map(absolute)});
 }
 
-module.exports = {readConfig, validateConfig, vendorRoots, specPatterns, discoverSpecs, playwrightSpecMatch, playwrightSelection,
+module.exports = {readConfig, validateConfig, vendorRoots, specPatterns, checkRunner, discoverSpecs, playwrightSpecMatch, playwrightSelection,
     NoSpecsError, readSelection, writeSelection, discoverForCommand, expectedSpecs, selectionOutcome};
+
+Object.assign(module.exports, require('./execution.cjs'));

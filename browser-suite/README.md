@@ -28,3 +28,11 @@ Save the report before deciding how to handle failures. Use `testOutcome(report,
 For results without a browser selection, `testOutcome(report, {requireDetails: true})` checks every test against the totals. Use `testOutcome(report)` for aggregate summaries. Any supplied test details are always checked.
 
 `suitePassed(report, expectedSpecs, {allowSkipped, allowPending})` requires schema 1, the exact nonempty spec inventory and a successful run. Both options default to false. Individual test states must match the totals. Cypress spec counts must add up to the test count. Playwright reports must have at least as many tests as specs. Use `matchesSpecs` for the inventory check alone and `validCounts` for aggregate totals. Callers own discovery, publication and exit policy.
+
+## Playwright fixtures
+
+Use `browserIdentityFixture(annotation)` as an automatic fixture. Pass the context, fixture continuation, Playwright assertion function and an optional first-error callback to `observeApplicationErrors`. It observes existing and newly opened pages and removes its listeners during teardown.
+
+`withPlaywrightCoverage(context, baseURL, use, options)` sets the current run cookie and optional `attempt` cookie. Supply a serializable `publisher(binding)` that installs a document flush function at `window[binding + '_flush']` and sends snapshots with `id` and `coverage`. Adapters with incremental packets supply `receive(snapshots, payload)`. Optional `initialize`, `beforeMerge`, `onCollected` and `onError` callbacks preserve framework evidence and publication rules. A failed transfer during page close remains visible as `flushFailed` even if the final transfer succeeds.
+
+Use `registerCypressWarmup()` in the dedicated warm-up spec. Set `requireModules: true` on `installCypressWarmup` for pages that must finish loading RequireJS modules before collection.

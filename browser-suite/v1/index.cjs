@@ -107,4 +107,4 @@ async function warmupPlaywright({chromium, baseURL, projectFixtures, initialize,
     return {schema: 1, runner: 'playwright', status: 'passed', browser: identity};
 }
 
-module.exports = {warmupPaths, cypressWarmupOptions, playwrightBrowser, warmupPlaywright, ...require('./results.cjs')};
+module.exports = {...require('./fixtures.cjs')(playwrightBrowser), warmupPaths, cypressWarmupOptions, playwrightBrowser, warmupPlaywright, ...require('./results.cjs')};

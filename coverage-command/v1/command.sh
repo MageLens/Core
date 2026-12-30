@@ -9,26 +9,62 @@ _core_command_error() {
     return 1
 }
 
+core_validate_runner() {
+    [[ $1 == cypress || $1 == playwright ]] || _core_command_error "Unknown browser runner: $1"
+}
+
 core_install_options() {
-    local option kind='' runner=''
-    CORE_HELP=0
-    for option in "$@"; do
+    local option kind='' runner='' flags=${CORE_INSTALL_FLAGS-'demo application cypress playwright'}
+    CORE_HELP=0 CORE_CONTAINER_ONLY=0 CORE_PROJECT='' CORE_DOMAIN='' CORE_EXPLICIT_RUNNER=0
+    while (( $# )); do
+        option=$1
+        shift
         case "$option" in
             --help|-h)
-                printf '%s\n' 'Install [--demo|--application] [--cypress|--playwright]'
+                if declare -F adapter_usage >/dev/null; then adapter_usage
+                else printf '%s\n' 'Install [--demo|--application] [--cypress|--playwright]'; fi
                 CORE_HELP=1
                 return 0 ;;
-            --demo|--application)
-                [[ -z "$kind" || "$kind" == "${option#--}" ]] || { _core_command_error 'Choose either demo or application.'; return 1; }
-                kind=${option#--} ;;
-            --cypress|--playwright)
-                [[ -z "$runner" || "$runner" == "${option#--}" ]] || { _core_command_error 'Choose one browser runner.'; return 1; }
-                runner=${option#--} ;;
-            *) _core_command_error "Unknown installer option: $option. Use --help."; return 1 ;;
+            --demo|--application|--cypress|--playwright|--runner=cypress|--runner=playwright|--container-only|--project-name|--project-name=*)
+                local key=${option%%=*}
+                [[ " $flags " == *" ${key#--} "* ]] || { _core_command_error "Unsupported installer option: $option. Use --help."; return 1; }
+                case "$key" in
+                    --demo|--application)
+                        [[ -z "$kind" || "$kind" == "${option#--}" ]] || { _core_command_error 'Choose either demo or application.'; return 1; }
+                        kind=${option#--} ;;
+                    --project-name)
+                        if [[ $option == *=* ]]; then CORE_PROJECT=${option#*=}
+                        else
+                            CORE_PROJECT=${1:-}
+                            [[ $CORE_PROJECT != -* ]] || CORE_PROJECT=''
+                            if (( $# )); then shift; fi
+                        fi
+                        [[ -n "$CORE_PROJECT" ]] || { _core_command_error '--project-name requires a name, for example: --project-name client-shop.'; return 1; } ;;
+                    --container-only) CORE_CONTAINER_ONLY=1 ;;
+                    *)
+                        option=${option#--}
+                        option=${option#runner=}
+                        [[ -z "$runner" || "$runner" == "$option" ]] || { _core_command_error 'Choose one browser runner.'; return 1; }
+                        runner=$option CORE_EXPLICIT_RUNNER=1 ;;
+                esac ;;
+            *)
+                if [[ $option != -* && " $flags " == *' domain '* && -z $CORE_DOMAIN ]]; then
+                    CORE_DOMAIN=$option
+                elif declare -F adapter_option >/dev/null && [[ $option == -* ]]; then
+                    CORE_CONSUMED=0
+                    adapter_option "$option" "$@" || return 1
+                    shift "$CORE_CONSUMED"
+                else
+                    _core_command_error "Unknown installer option: $option. Use --help."
+                    return 1
+                fi ;;
         esac
     done
     CORE_KIND=${kind:-application}
-    CORE_RUNNER=${runner:-cypress}
+    CORE_RUNNER=${runner:-${CORE_DEFAULT_RUNNER:-cypress}}
+    core_validate_runner "$CORE_RUNNER" || return 1
+    CORE_DEMO=0
+    if [[ $CORE_KIND == demo ]]; then CORE_DEMO=1; fi
 }
 
 core_coverage_options() {
@@ -39,6 +75,7 @@ core_coverage_options() {
     for option in "$@"; do
         case "$option" in
             --help|-h)
+                if declare -F adapter_usage >/dev/null; then adapter_usage; CORE_HELP=1; return 0; fi
                 printf '%s\n' 'Usage: run-coverage [options]' '  --runner=cypress|playwright  Assert the installed browser runner'
                 [[ " $flags " != *' start '* ]] || printf '%s\n' '  --start           Start stopped services'
                 [[ " $flags " != *' refresh-cache '* ]] || printf '%s\n' '  --refresh-cache   Refresh application caches'
@@ -52,7 +89,7 @@ core_coverage_options() {
                 return 0 ;;
             --runner=cypress|--runner=playwright)
                 if [[ -n "$CORE_REQUESTED_RUNNER" && "$CORE_REQUESTED_RUNNER" != "${option#*=}" ]]; then
-                    _core_command_error 'Choose one browser runner.'
+                    _core_command_error 'Choose one browser runner. Use --help.'
                     return 1
                 fi
                 CORE_REQUESTED_RUNNER=${option#*=}
@@ -88,12 +125,14 @@ _core_valid_profile() {
 # Commit the new selection only after installation succeeds, under the workflow lock.
 core_save_profile() {
     local file=$1 kind=$2 runner=$3 session=$4 target=$5 temporary
+    [[ ${6:-} != *$'\n'* && ${6:-} != *$'\r'* ]] || return 1
     if ! _core_valid_profile "$kind" "$runner" "$session" "$target" || [[ -L "$file" || -d "$file" ]]; then
         _core_command_error 'Invalid installation profile or target.'
         return 1
     fi
     temporary=$(mktemp "$file.XXXXXX") || return 1
-    if ! printf '1 %s %s %s\n%s\n' "$kind" "$runner" "$session" "$target" > "$temporary" || ! mv "$temporary" "$file"; then
+    if ! { if [[ -n ${6:-} ]]; then printf '%s\n' "$6"; fi
+        printf '1 %s %s %s\n%s\n' "$kind" "$runner" "$session" "$target"; } > "$temporary" || ! mv "$temporary" "$file"; then
         rm -f "$temporary"
         return 1
     fi
@@ -101,8 +140,10 @@ core_save_profile() {
 
 core_read_profile() {
     local file=$1 version kind runner session extra target
+    CORE_SETTINGS=''
     # Bash read skips embedded NULs. Reject them before parsing either field.
     if [[ ! -f "$file" || -L "$file" ]] || IFS= read -r -d '' extra < "$file" || ! {
+        { [[ ${4:-} != extended ]] || IFS= read -r CORE_SETTINGS; } &&
         IFS=' ' read -r version kind runner session extra &&
         [[ "$version" == 1 && -z "$extra" ]] &&
         IFS= read -r target && ! IFS= read -r extra && [[ -z "$extra" ]] &&
@@ -131,12 +172,46 @@ core_docker_preflight() {
 
 # For entry points which must handle signals and cleanup in the original process.
 core_acquire_workflow_lock() {
-    local _core_lock=$1 _core_cleanup
-    [[ "$_core_lock" == /* ]] || _core_lock="$PWD/$_core_lock"
-    mkdir "$_core_lock" 2>/dev/null || { _core_command_error "Cannot acquire $_core_lock. Check for an active install or coverage run."; return 1; }
-    # Bash 3.2 drops function locals before the subshell's EXIT trap runs.
-    printf -v _core_cleanup 'rmdir %q' "$_core_lock"
-    trap "$_core_cleanup" EXIT
+    local lock=$1
+    [[ "$lock" == /* ]] || lock="$PWD/$lock"
+    mkdir "$lock" 2>/dev/null || { _core_command_error "Cannot acquire $lock. Check for an active install or coverage run."; return 1; }
+    CORE_LOCK_OWNER=$(mktemp -d "$lock/owner.XXXXXXXX") || { rmdir "$lock"; return 1; }
+    trap 'core_release_workflow_lock' EXIT
+    if [[ -n ${CORE_INITIAL_STATE:-} && $(core_installation_state) != "$CORE_INITIAL_STATE" ]]; then
+        _core_command_error 'Installation changed. Retry the command.'
+        return 1
+    fi
+}
+
+core_release_workflow_lock() {
+    [[ -n ${CORE_LOCK_OWNER:-} ]] || return 0
+    local lock=${CORE_LOCK_OWNER%/*}
+    [[ ! -L "$lock" ]] && rmdir "$CORE_LOCK_OWNER" && rmdir "$lock" || {
+        _core_command_error 'Workflow lock ownership changed.'
+        return 1
+    }
+    CORE_LOCK_OWNER=''
+}
+
+# Capture all adapter evidence before reading any of it, including legacy fields.
+core_installation_state() {
+    local file
+    [[ ! -L .runtime ]] || { _core_command_error 'Invalid installation directory.'; return 1; }
+    for file in .runtime/{installed,coverage-profile,install-profile,runner,coverage-build,compose-project-name}; do
+        if [[ -L $file || ( -e $file && ! -f $file ) ]]; then
+            _core_command_error "Invalid installation file: $file"
+            return 1
+        elif [[ -f $file ]]; then
+            openssl dgst -sha256 "$file" || return 1
+        fi
+    done
+    printf 'end\n'
+}
+
+core_lock_checkout() {
+    [[ ! -L $1/.runtime ]] || { _core_command_error 'Invalid installation directory.'; return 1; }
+    mkdir -p "$1/.runtime" || return 1
+    core_acquire_workflow_lock "$1/.runtime/workflow.lock"
 }
 
 core_with_workflow_lock() (
@@ -146,18 +221,27 @@ core_with_workflow_lock() (
     ( "$@" )
 )
 
+core_assert_runner() {
+    core_validate_runner "$1" || return 1
+    if [[ -n "$CORE_REQUESTED_RUNNER" && "$CORE_REQUESTED_RUNNER" != "$1" ]]; then
+        _core_command_error "This runner is not installed. ${2:-Select it during installation.}"
+        return 1
+    fi
+}
+
 _core_run_locked() {
-    # Positional parameters stay private when callbacks assign shell variables.
-    local _core_runner=$CORE_RUNNER _core_session=$CORE_SESSION
-    # Installation may have finished between the initial read and mkdir.
-    core_read_profile "$1" "$CORE_KIND" "$CORE_TARGET" || return 1
-    if [[ "$_core_runner" != "$CORE_RUNNER" || "$_core_session" != "$CORE_SESSION" ]]; then
+    local saved_runner=$CORE_RUNNER saved_session=$CORE_SESSION saved_settings=$CORE_SETTINGS
+    core_read_profile "$1" "$CORE_KIND" "$CORE_TARGET" "${CORE_PROFILE_FORMAT:-}" || return 1
+    if [[ "$saved_runner" != "$CORE_RUNNER" || "$saved_session" != "$CORE_SESSION" || "$saved_settings" != "$CORE_SETTINGS" ]]; then
         _core_command_error 'Installation changed. Retry the command.'
         return 1
     fi
+    if declare -F adapter_profile_settings >/dev/null; then adapter_profile_settings || return 1; fi
     "$2" || return 1
     if [[ "$CORE_SESSION" == managed ]]; then
-        "$3" || return $?
+        "$3"
+        local status=$?
+        (( status == 0 )) || return "$status"
     fi
     "$4" "$CORE_SESSION"
 }
@@ -165,10 +249,151 @@ _core_run_locked() {
 core_coverage_command() {
     core_coverage_options "${@:6}" || return 1
     (( ! CORE_HELP )) || return 0
-    core_read_profile "$1" "${CORE_EXPECTED_KIND:-}" "${CORE_EXPECTED_TARGET:-}" || return 1
-    if [[ -n "$CORE_REQUESTED_RUNNER" && "$CORE_REQUESTED_RUNNER" != "$CORE_RUNNER" ]]; then
-        _core_command_error 'This runner is not installed. Select it during installation.'
+    if ! core_read_profile "$1" "${CORE_EXPECTED_KIND:-}" "${CORE_EXPECTED_TARGET:-}" "${CORE_PROFILE_FORMAT:-}"; then
+        if [[ -n ${CORE_INSTALLED_RUNNER:-} ]]; then core_assert_runner "$CORE_INSTALLED_RUNNER" "${CORE_REMEDY:-}" || return 1; fi
+        if declare -F adapter_missing_profile >/dev/null; then adapter_missing_profile; fi
         return 1
     fi
-    core_with_workflow_lock "$2" _core_run_locked "$1" "$3" "$4" "$5"
+    if [[ ${CORE_INSTALLED_RUNNER:-$CORE_RUNNER} != "$CORE_RUNNER" || ${CORE_EXPECTED_SESSION:-$CORE_SESSION} != "$CORE_SESSION" ]]; then
+        _core_command_error "Installation profile conflict. ${CORE_REMEDY:-Rerun ./install.sh.}"
+        return 1
+    fi
+    if declare -F adapter_profile_settings >/dev/null; then adapter_profile_settings || return 1; fi
+    core_assert_runner "$CORE_RUNNER" "${CORE_REMEDY:-}" || return 1
+    if [[ ${CORE_WORKFLOW_PROCESS:-} == current ]]; then
+        # The adapter's EXIT and signal handlers must run in the process owning
+        # the lock. Never put execution in an if/|| context (Bash disables -e).
+        core_acquire_workflow_lock "$2" || return 1
+        _core_run_locked "$1" "$3" "$4" "$5"
+    else
+        core_with_workflow_lock "$2" _core_run_locked "$1" "$3" "$4" "$5"
+    fi
+}
+
+# One discovery transport for installed Compose runners. The caller supplies
+# only the command prefix and framework-specific probe.
+core_discover_managed() {
+    local transport=$1 status
+    shift
+    CORE_SELECTION=.runtime/browser-spec-selection.json
+    rm -f -- "$CORE_SELECTION" || return 1
+    if "$transport" "$@" "$CORE_SELECTION"; then return 0; else status=$?; fi
+    if (( status != 3 && ! CORE_START )); then
+        printf '%s\n' 'Cannot discover tests on the browser runner. If services are stopped, use --start.' >&2
+    fi
+    return "$status"
+}
+
+core_runner_probe() {
+    if (( CORE_START )); then dc run --rm --no-deps -T runner "$@"
+    else dc exec -T runner "$@"; fi
+}
+
+core_installation_command() {
+    if ! core_install_options "$@"; then
+        if declare -F adapter_usage >/dev/null; then adapter_usage >&2; fi
+        exit 1
+    fi
+    (( ! CORE_HELP )) || exit 0
+}
+
+core_store_options() {
+    local usage=$1 option
+    shift
+    [[ $# -ge 1 && $1 == /* ]] || { _core_command_error "$usage"; return 1; }
+    CORE_RUNNER=playwright
+    CORE_STORE_ARGS=("$1")
+    for option in "${@:2}"; do
+        case $option in
+            --cypress) [[ $CORE_RUNNER == playwright ]] || { _core_command_error "$usage"; return 1; }; CORE_RUNNER=cypress ;;
+            --include-machine-report|--restore)
+                (( ${#CORE_STORE_ARGS[@]} == 1 )) || { _core_command_error "$usage"; return 1; }
+                CORE_STORE_ARGS+=("$option") ;;
+            *) _core_command_error "$usage"; return 1 ;;
+        esac
+    done
+    [[ ${CORE_STORE_ARGS[1]:-} != --restore || $CORE_RUNNER == playwright ]] || _core_command_error "$usage"
+}
+
+core_reserve_workflow() {
+    local lock=$2/workflow.lock
+    [[ "$lock" == /* ]] || lock="$PWD/$lock"
+    [[ ! -L $1/.runtime ]] || { _core_command_error 'Invalid installation directory.'; return 1; }
+    mkdir -p "$1/.runtime" || return 1
+    mkdir "$lock" || return 1
+    ln -s "$lock" "$1/.runtime/" || _core_command_error 'Another install or coverage workflow owns this workspace.'
+}
+
+core_owns_workflow() {
+    [[ -L $1/.runtime/workflow.lock && $1/.runtime/workflow.lock -ef $2/workflow.lock ]]
+}
+
+core_release_reservation() {
+    if core_owns_workflow "$1" "$2"; then rm -- "$1/.runtime/workflow.lock"; fi
+}
+
+# Read the compatibility projection only for installations predating shared
+# profiles. Once a profile exists it owns runner selection.
+core_saved_runner() {
+    local legacy=${2:-} requested=${3:-}
+    if [[ ${CORE_REQUIRE_LEGACY_RUNNER:-} == 1 && -z $legacy ]]; then _core_command_error 'Missing saved runner.'; return 1; fi
+    if [[ -L $1 ]]; then _core_command_error 'Invalid installation profile.'; return 1; fi
+    if [[ -f $1 && -f .runtime/installed ]]; then
+        core_read_profile "$1" '' "$(pwd -P)" || return 1
+        if [[ ${legacy:-$CORE_RUNNER} != "$CORE_RUNNER" || ${requested:-$CORE_RUNNER} != "$CORE_RUNNER" ]]; then
+            _core_command_error 'Installation profile conflict. Rerun ./install.sh.'
+            return 1
+        fi
+    else
+        CORE_RUNNER=${requested:-${legacy:-cypress}}
+    fi
+    core_validate_runner "$CORE_RUNNER" || return 1
+}
+
+# Installations which must inspect a source environment first may already own
+# the lock. The identity check still precedes every change to the destination.
+core_begin_install() {
+    local root=$1 project=$2
+    if [[ ${6:-} != locked ]]; then
+        CORE_LOCK_OWNER=''
+    elif [[ -z ${CORE_LOCK_OWNER:-} || ( ! -d $CORE_LOCK_OWNER || ${CORE_LOCK_OWNER%/*} != "$root/.runtime/workflow.lock" ) ]]; then
+        _core_command_error 'Invalid workflow lock ownership.'
+        return 1
+    fi
+    "$3" "$project" || return 1
+    if [[ -z ${CORE_LOCK_OWNER:-} ]]; then "$4" || return 1; fi
+    "$5" || return 1
+    if [[ -z ${CORE_LOCK_OWNER:-} ]]; then core_lock_checkout "$root" || return 1; fi
+    "$3" "$project"
+}
+
+core_handoff_coverage() {
+    core_release_workflow_lock || return 1
+    trap - EXIT
+    exec "$1/bin/run-coverage"
+}
+
+core_reserved_coverage() {
+    local root=$1 session=$2 installed=$3 inspect=$4 execute=$5
+    shift 5
+    core_coverage_options "$@" || return 1
+    (( ! CORE_HELP )) || return 0
+    core_assert_runner "$installed" || return 1
+    core_owns_workflow "$root" "$session" || { _core_command_error "${CORE_REMEDY:-No workflow reservation.}"; return 1; }
+    CORE_RUNNER=$installed CORE_KIND=application CORE_SELECTION=.runtime/browser-spec-selection.json
+    "$inspect" || return 1
+    "$execute" managed
+}
+
+core_runner_name() {
+    core_validate_runner "$1" || return 1
+    if [[ $1 == cypress ]]; then printf '%s\n' Cypress; else printf '%s\n' Playwright; fi
+}
+
+core_browser_commands() {
+    core_validate_runner "$CORE_RUNNER" || return 1
+    CORE_BROWSER_SCRIPT=bin/run-browser.cjs
+    if [[ $CORE_RUNNER == playwright ]]; then CORE_BROWSER_SCRIPT=bin/run-playwright.cjs; fi
+    CORE_WARMUP=(timeout --signal=TERM --kill-after=10s 600s node "$CORE_BROWSER_SCRIPT" --warmup)
+    CORE_BROWSER_ARGS=("$CORE_BROWSER_SCRIPT" --selection "$CORE_SELECTION")
 }
