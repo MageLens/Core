@@ -12,13 +12,20 @@ async function observeApplicationErrors(context, use, expect, onFirst) {
         errors.push(error.message);
         if (errors.length === 1) onFirst?.(error);
     };
-    const track = page => page.on('pageerror', record);
+    // Closed pages disappear from context.pages() before fixture teardown.
+    const tracked = new Set();
+    const track = page => {
+        if (tracked.has(page)) return;
+        tracked.add(page);
+        page.on('pageerror', record);
+    };
     context.on('page', track);
-    for (const page of context.pages()) track(page);
-    try { await use(); }
-    finally {
+    try {
+        for (const page of context.pages()) track(page);
+        await use();
+    } finally {
         context.off('page', track);
-        for (const page of context.pages()) page.off('pageerror', record);
+        for (const page of tracked) page.off('pageerror', record);
         expect(errors, 'Uncaught application errors').toEqual([]);
     }
 }
@@ -50,7 +57,10 @@ async function withPlaywrightCoverage(context, baseURL, use, {
         for (const frame of page.frames()) {
             try { await frame.evaluate(key => window[key]?.(), binding + '_flush'); }
             catch (error) {
-                if (/closed|detached|destroyed|navigation/i.test(error.message)) continue;
+                // Publisher failures can contain any filename, including navigation.js.
+                const message = error.message?.replace(/^frame\.evaluate: /, '');
+                if (message === 'Frame was detached' || message === 'Target page, context or browser has been closed' ||
+                    /^Execution context was destroyed, most likely because of a navigation\.?$/.test(message)) continue;
                 flushFailed = true;
                 throw error;
             }

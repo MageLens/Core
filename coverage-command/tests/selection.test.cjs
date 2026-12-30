@@ -89,7 +89,8 @@ for (const runner of ['cypress', 'playwright']) {
         assert.deepEqual(check({}), {status: 'failed', failed: 1, passed: 0, failedTests: ['checkout']});
         for (const change of [{runner: other}, {run: 'old'}, {specs: []}, {specs: [...report.specs, ...report.specs]},
             {specs: runner === 'cypress' ? [{path: custom, tests: 1}] : [custom]}, {tests: []}]) assert.throws(() => check(change));
-        for (const change of [{schema: 2}, {specs: []}, {specs: [local, local]}, {specs: ['../x.js']}, {specs: [null]}]) {
+        for (const change of [{schema: 2}, {specs: []}, {specs: [local, local]}, {specs: ['../x.js']}, {specs: [null]},
+            {tags: '@single'}, {tags: ['missing-prefix']}, {tags: [null]}]) {
             write('selection.json', JSON.stringify({...saved, ...change}));
             assert.throws(() => readSelection(file, runner));
         }
@@ -148,6 +149,18 @@ test('rejects unsafe and malformed globs, symlinks and non-spec files', t => {
     }
 });
 
+test('saved Playwright directories must stay inside the checkout and contain their project files', t => {
+    const {root} = workspace(t);
+    const specs = ['specs/one.spec.js'];
+    const save = (rootDir, testDir) => writeSelection(path.join(root, 'selection'), {
+        schema: 1, runner: 'playwright', rootDir, specs, projects: [{name: 'one', testDir, specs}]
+    });
+    assert.throws(() => save('../outside', 'specs'), /Invalid Playwright test directory/);
+    assert.throws(() => save('.', '/specs'), /Invalid Playwright test directory/);
+    assert.throws(() => save('.', 'spec'), /outside saved test directory/);
+    save('.', 'specs');
+});
+
 test('Playwright validates shared files in each project against both discovery and the filtered plan', t => {
     const {root} = workspace(t);
     const shared = 'shared.spec.js';
@@ -171,13 +184,10 @@ test('Playwright only permits a current plan to omit files subject to grep in ev
     const shared = 'shared.spec.ts', other = '.hidden/other.spec.js';
     write(shared);
     write(other);
-    const defaultGrep = /.*/;
-    const projects = [{project: {grep: defaultGrep}}, {project: {grep: /tag/}}];
-    const configLoader = {loadConfigFromFile: async () => ({projects})};
-    const projectUtils = {collectFilesForProject: async project => (project === projects[0] ? [shared] : [other, shared])
-        .map(file => path.join(root, file))};
-    const load = name => name.endsWith('/common') ? {configLoader, config: {defaultGrep}} : {projectUtils};
-    const selection = await playwrightSelection({root, load});
+    write('playwright.config.cjs', `module.exports = {projects: [
+        {testMatch:'**/shared.spec.ts'}, {grep:/tag/}, {default:false, testMatch:'**/other.spec.js'}
+    ]};`);
+    const selection = await playwrightSelection({root});
     assert.deepEqual(selection.grepSpecs, [other]);
     const report = {schema: 1, runner: 'playwright', run: 'new', specs: [shared], status: 'passed',
         totalTests: 1, totalPassed: 1, totalFailed: 0, totalPending: 0, totalSkipped: 0, tests: [{status: 'passed'}]};

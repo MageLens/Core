@@ -130,9 +130,13 @@ function browserReport(run, directory) {
 
 function checkCollection(run, php, js, {commands, totals = []} = {}) {
     const assert = require('node:assert/strict');
+    const isRecordArray = records => Array.isArray(records) &&
+        records.every(record => record && typeof record === 'object' && !Array.isArray(record));
+    assert.ok(typeof run.id === 'string' && run.id.trim(), 'Missing coverage run identity');
     assert.equal(php.run, run.id);
-    assert.ok(php.requests.length > 0, 'No current-run PHP requests were collected');
-    if (commands !== undefined) assert.equal(php.commands.length, commands, 'Missing or extra current-run CLI PHP coverage');
+    assert.ok(isRecordArray(php.requests) && php.requests.length > 0, 'No current-run PHP requests were collected');
+    if (commands !== undefined)
+        assert.ok(isRecordArray(php.commands) && php.commands.length === commands, 'Missing or extra current-run CLI PHP coverage');
     if (php.collection === 'manifest') {
         const records = commands === undefined ? php.requests : [...php.requests, ...php.commands];
         assert.ok(records.every(record => record.mode === 'hit-only'), 'Expected validated native hit-only exports');

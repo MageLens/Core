@@ -19,20 +19,21 @@ test('auto fixture records actual identity and application errors from existing 
     await identity({browser}, () => assert.equal(info.annotations.length, 1), info);
     assert.deepEqual(JSON.parse(info.annotations[0].description), {name: 'chrome', version: '1.2.3.4'});
     const pages = [new EventEmitter()];
-    const context = Object.assign(new EventEmitter(), {pages: () => pages});
+    const context = Object.assign(new EventEmitter(), {pages: () => pages.filter(page => !page.closed)});
     const first = [];
     await assert.rejects(observeApplicationErrors(context, async () => {
         pages[0].emit('pageerror', Error('first'));
         pages.push(new EventEmitter());
         context.emit('page', pages[1]);
         pages[1].emit('pageerror', Error('second'));
+        pages[1].closed = true;
     }, errors => ({toEqual(expected) { assert.deepEqual(errors, expected); }}), error => first.push(error.message)), /second/);
     assert.deepEqual(first, ['first']);
     assert.equal(context.listenerCount('page'), 0);
     for (const page of pages) assert.equal(page.listenerCount('pageerror'), 0);
 });
 
-for (const failure of ['close', 'teardown', null]) {
+for (const failure of ['close', 'teardown', 'navigation', null]) {
     test('frame transfer, run cookies and cleanup with ' + (failure || 'successful publication'), async t => {
         const cwd = process.cwd();
         const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fixture-'));
@@ -44,7 +45,10 @@ for (const failure of ['close', 'teardown', null]) {
         const close = async () => {};
         const page = {close, frames: () => [{evaluate() {
             transfers++;
-            if (failure === 'teardown' || (failure === 'close' && transfers === 1)) throw Error('transfer failed');
+            if (failure === 'navigation')
+                throw Error('frame.evaluate: Execution context was destroyed, most likely because of a navigation.');
+            if (failure === 'teardown' || (failure === 'close' && transfers === 1))
+                throw Error('frame.evaluate: Error: Missing coverage map for src/navigation.js');
         }}]};
         const context = Object.assign(new EventEmitter(), {
             pages: () => [page], addInitScript() {},
@@ -54,12 +58,12 @@ for (const failure of ['close', 'teardown', null]) {
             exposeBinding(binding, receive) { receive({}, {id: 'document', coverage: {}}); }
         });
         const result = withPlaywrightCoverage(context, 'https://example.test', async () => {
-            if (failure === 'close') await assert.rejects(page.close(), /transfer failed/);
+            if (failure === 'close') await assert.rejects(page.close(), /Missing coverage map/);
         }, {attempt: 'attempt', publisher() {}, onCollected: (_, state) => { collected = state; },
             onError: error => { recorded = error.message; }});
         if (failure === 'teardown') {
-            await assert.rejects(result, /transfer failed/);
-            assert.equal(recorded, 'transfer failed');
+            await assert.rejects(result, /Missing coverage map/);
+            assert.match(recorded, /Missing coverage map/);
             assert.equal(collected, undefined);
             assert.ok(!fs.existsSync('.nyc_output'));
         } else {

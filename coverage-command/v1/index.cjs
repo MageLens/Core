@@ -20,12 +20,20 @@ class NoSpecsError extends Error {
     }
 }
 
+function isCheckoutPath(file) {
+    return typeof file === 'string' && file !== '.runtime' && !file.startsWith('.runtime/') && !/[\\:\x00-\x1f]/.test(file)
+        && !file.split('/').some(part => !part || part === '.' || part === '..' || part === 'node_modules');
+}
+
 function checkPath(file) {
-    if (typeof file !== 'string' || file.startsWith('.runtime/') || /[\\:\x00-\x1f]/.test(file)
-        || !specExtensions.some(extension => file.endsWith('.' + extension))
-        || file.split('/').some(part => !part || part === '.' || part === '..' || part === 'node_modules')) {
+    if (!isCheckoutPath(file) || !specExtensions.some(extension => file.endsWith('.' + extension))) {
         throw new Error('Invalid browser spec path: ' + file);
     }
+}
+
+function checkTestDirectory(directory) {
+    if (directory !== undefined && directory !== '.' && !isCheckoutPath(directory))
+        throw new Error('Invalid Playwright test directory: ' + directory);
 }
 
 function checkedFile(root, file) {
@@ -95,18 +103,31 @@ async function playwrightSelection({root = process.cwd(), configFile = 'playwrig
     const {configLoader, config: {defaultGrep}} = load('playwright/lib/common');
     const {projectUtils} = load('playwright/lib/runner');
     const config = await configLoader.loadConfigFromFile(path.resolve(base, configFile));
+    const relativeDir = directory => path.relative(base, directory).split(path.sep).join('/') || '.';
     const override = validateConfig(coverage).tests?.playwright && playwrightSpecMatch({root: base, config: coverage});
     const ignored = exclude.length ? playwrightSpecMatch({root: base, config: {tests: {playwright: exclude}}}) : [];
-    const projects = [];
+    // Include opt-in dependencies and teardowns, but keep configuration order for reporting.
+    const active = projectUtils.buildProjectsClosure(projectUtils.filterProjects(config.projects));
+    const projects = [], skippedProjects = [];
     const cache = new Map(), files = new Set(), required = new Set();
-    for (const project of config.projects) {
+    for (const [index, project] of config.projects.entries()) {
+        if (!active.has(project)) {
+            skippedProjects.push(index);
+            continue;
+        }
         if (override) project.project.testMatch = override;
         if (ignored.length) project.project.testIgnore = [].concat(project.project.testIgnore || [], ignored);
         const {grep, grepInvert, name} = project.project;
         const members = [];
         const filtered = grep !== defaultGrep || !!grepInvert;
         const entry = {name, specs: members};
-        if (filtered) entry.filtered = true;
+        if (snapshot) entry.testDir = relativeDir(project.project.testDir);
+        if (filtered) {
+            entry.filtered = true;
+            // JSON alone loses RegExp sources and flags from the selection digest.
+            if (grep !== defaultGrep) entry.grep = [].concat(grep).map(String);
+            if (grepInvert) entry.grepInvert = [].concat(grepInvert).map(String);
+        }
         projects.push(entry);
         for (const file of await projectUtils.collectFilesForProject(project, cache)) {
             const spec = checkedFile(base, file);
@@ -119,7 +140,13 @@ async function playwrightSelection({root = process.cwd(), configFile = 'playwrig
     if (!files.size) throw new NoSpecsError('playwright', coverage.tests?.playwright ?? [configFile]);
     const specs = [...files].sort();
     const selection = {schema: 1, runner: 'playwright', specs};
-    if (snapshot) selection.projects = projects;
+    if (snapshot) {
+        // Grep titles include root-relative paths and the global tags in order.
+        selection.rootDir = relativeDir(config.config.rootDir);
+        selection.tags = [...config.config.tags];
+        selection.projects = projects;
+        if (skippedProjects.length) selection.skippedProjects = skippedProjects;
+    }
     // A project may filter a shared file even when the file union cannot shrink.
     if (required.size !== files.size || (snapshot && projects.some(project => project.filtered)))
         selection.grepSpecs = specs.filter(file => !required.has(file));
@@ -133,7 +160,11 @@ function checkSelection(selection, runner) {
         throw new Error('Invalid browser spec selection');
     }
     selection.specs.forEach(checkPath);
-    const {grepSpecs} = selection;
+    const {grepSpecs, tags} = selection;
+    if (tags !== undefined && (runner !== 'playwright' || !Array.isArray(tags)
+        || tags.some(tag => typeof tag !== 'string' || !tag.startsWith('@')))) {
+        throw new Error('Invalid Playwright tags');
+    }
     if (grepSpecs !== undefined && (runner !== 'playwright' || !Array.isArray(grepSpecs)
         || new Set(grepSpecs).size !== grepSpecs.length || grepSpecs.some(file => !selection.specs.includes(file)))) {
         throw new Error('Invalid Playwright grep selection');
@@ -141,10 +172,22 @@ function checkSelection(selection, runner) {
     if (selection.projects !== undefined) {
         const union = new Set();
         if (runner !== 'playwright' || !Array.isArray(selection.projects)) throw new Error('Invalid project selection');
-        for (const {name, specs, filtered} of selection.projects) {
+        const {skippedProjects = []} = selection;
+        if (!Array.isArray(skippedProjects) || skippedProjects.some((index, i) => !Number.isSafeInteger(index) ||
+            index < 0 || index >= selection.projects.length + skippedProjects.length || (i && index <= skippedProjects[i - 1])))
+            throw new Error('Invalid skipped Playwright projects');
+        checkTestDirectory(selection.rootDir);
+        for (const {name, specs, testDir, filtered, grep, grepInvert} of selection.projects) {
+            checkTestDirectory(testDir);
             if (typeof name !== 'string' || !Array.isArray(specs) || new Set(specs).size !== specs.length ||
                 (filtered !== undefined && typeof filtered !== 'boolean'))
                 throw new Error('Invalid project selection');
+            if (testDir && testDir !== '.' && specs.some(file => !file.startsWith(testDir + '/')))
+                throw new Error('Playwright spec outside saved test directory');
+            for (const patterns of [grep, grepInvert]) {
+                if (patterns !== undefined && (!filtered || !Array.isArray(patterns) || patterns.some(re => typeof re !== 'string')))
+                    throw new Error('Invalid Playwright project filters');
+            }
             specs.forEach(file => union.add(file));
         }
         if (union.size !== selection.specs.length || selection.specs.some(file => !union.has(file)))
