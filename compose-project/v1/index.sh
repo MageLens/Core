@@ -30,6 +30,34 @@ core_compose_setting() {
     printf '%s\n' "${value:-$3}"
 }
 
+core_valid_port() {
+    local LC_ALL=C
+    [[ $1 =~ ^[1-9][0-9]{0,4}$ ]] && (( $1 <= 65535 ))
+}
+
+# Template consumers may normalize padded decimal input. Compose values
+# persisted unchanged in dotenv must already be in canonical form.
+core_compose_ports() {
+    local key value LC_ALL=C
+    APPLICATION_PORT=${APPLICATION_PORT:-80}
+    APPLICATION_HTTPS_PORT=${APPLICATION_HTTPS_PORT:-443}
+    RUNNER_VIEW_PORT=${RUNNER_VIEW_PORT:-6080}
+    for key in APPLICATION_PORT APPLICATION_HTTPS_PORT RUNNER_VIEW_PORT; do
+        value=${!key}
+        if [[ ${1:-} == normalize ]]; then value=${value#"${value%%[!0]*}"}; fi
+        if ! core_valid_port "$value"; then
+            printf 'Invalid %s. Expected a port between 1 and 65535.\n' "$key" >&2
+            return 1
+        fi
+        printf -v "$key" '%s' "$value"
+    done
+    if [[ $APPLICATION_PORT == "$APPLICATION_HTTPS_PORT" || $RUNNER_VIEW_PORT == "$APPLICATION_PORT" ||
+        $RUNNER_VIEW_PORT == "$APPLICATION_HTTPS_PORT" ]]; then
+        printf 'Application and viewer ports must be different.\n' >&2
+        return 1
+    fi
+}
+
 _core_compose_write_setting() {
     local file=$1 key=$2 value=$3 temporary
     temporary=$(mktemp "$file.XXXXXX") || return 1

@@ -47,6 +47,7 @@
     "./browser-suite/v1": "./browser-suite/v1/index.cjs",
     "./browser-suite/v1/browser": "./browser-suite/v1/browser.cjs",
     "./compose-project/v1": "./compose-project/v1/index.sh",
+    "./compose-project/v1/ports": "./compose-project/v1/ports.cjs",
     "./coverage-command/v1/config": "./coverage-command/v1/config.cjs",
     "./coverage-command/v1/contract": "./coverage-command/v1/contract.cjs",
     "./coverage-command/v1": "./coverage-command/v1/index.cjs",

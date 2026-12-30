@@ -9,6 +9,8 @@ const {createCoverageMap} = require('istanbul-lib-coverage');
 
 const {checkRequired, assetPath, validateScopeConfig} = require('./config.cjs');
 
+const {digest} = require('./artifacts.cjs');
+
 const schemaVersion = 1;
 
 function createScope(files, config, {sourceRoot, exclusion = (file, configured) => configured}) {
@@ -30,6 +32,31 @@ function createScope(files, config, {sourceRoot, exclusion = (file, configured) 
     }
     for (const file of requiredExecuted) if (!includedPaths.has(file)) throw new Error(`Required runtime asset excluded: ${file}`);
     return {schemaVersion, metric: 'statements', included, excluded, requiredExecuted};
+}
+
+// Write only to disposable copies. Istanbul keys and source maps refer to
+// the original absolute source paths even when the target tree is elsewhere.
+function instrumentScope(scope, {createInstrumenter, targetRoot, sourceRoot = 'src', coverageGlobalScope = 'window',
+    esModules, typescript = false, baselineFile = '.runtime/js-baseline.json'}) {
+    const baseline = {};
+    for (const entry of scope.included) {
+        const original = assetPath(sourceRoot, entry.path);
+        const target = assetPath(targetRoot, entry.path);
+        if (entry.coveragePath !== original || fs.realpathSync(original) !== original ||
+            target === original || fs.realpathSync(target) !== target || fs.statSync(target).nlink !== 1)
+            throw new Error('Expected a separate JavaScript instrumentation copy: ' + entry.path);
+        const instrumenter = createInstrumenter({compact: false, preserveComments: true,
+            coverageGlobalScope, coverageGlobalScopeFunc: false, ...(esModules === undefined ? {} : {esModules}),
+            ...(typescript ? {parserPlugins: /\.[cm]?ts$/.test(entry.path) ? ['typescript'] : []} : {})});
+        const instrumented = instrumenter.instrumentSync(fs.readFileSync(original, 'utf8'), original);
+        fs.writeFileSync(target, instrumented);
+        baseline[original] = instrumenter.lastFileCoverage();
+    }
+    const bytes = JSON.stringify(baseline);
+    const previous = fs.lstatSync(baselineFile, {throwIfNoEntry: false});
+    if (previous && (!previous.isFile() || previous.nlink !== 1)) throw new Error('Expected a regular JavaScript baseline file');
+    fs.writeFileSync(baselineFile, bytes);
+    return digest(bytes);
 }
 
 // Playwright's out.json is a generated aggregate. An explicit (even empty)
@@ -251,7 +278,7 @@ function artifactBytes(file, label) {
 
 function preparedJson(file, expected, label) {
     const bytes = artifactBytes(file, label);
-    if (!bytes || require('node:crypto').createHash('sha256').update(bytes).digest('hex') !== expected) throw new Error(`${label} changed during collection`);
+    if (!bytes || digest(bytes) !== expected) throw new Error(`${label} changed during collection`);
     return JSON.parse(bytes);
 }
 
@@ -284,4 +311,4 @@ function reportBrowser(run, {createContext, reports, sourceRoot = 'src', snapsho
     return groups;
 }
 
-module.exports = {createScope, browserInputs, mergeCounters, mergeCoverage, artifactBytes, preparedJson, reportBrowser};
+module.exports = {digest, instrumentScope, createScope, browserInputs, mergeCounters, mergeCoverage, artifactBytes, preparedJson, reportBrowser};

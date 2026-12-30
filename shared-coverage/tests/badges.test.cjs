@@ -55,6 +55,7 @@ test('icon paths alone enter the SVG and all metrics are checked before the firs
 test('compact badges use unrounded ratios for color, preserve dimensions and escape labels', () => {
     const metric = {covered: 104, total: 148};
     assert.equal(formatRatio(metric), '70.27%');
+    assert.equal(formatRatio({covered: 0, total: 0}, {allowEmpty: true}), 'N/A');
     const svg = compactBadge('PHP lines', metric);
     assert.match(svg, /width="149" height="20"/);
     assert.match(svg, /fill="#98580a"/);

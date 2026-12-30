@@ -455,7 +455,8 @@ core_select_installation() {
         # Enabling a demo on an existing managed application is opt-in. The
         # adapter must still verify database eligibility before applying it.
         # Never combine a change of kind with a profile repair.
-        if [[ ${5:-} == allow-demo && $CORE_EXPLICIT_KIND == demo && $CORE_KIND == application &&
+        if [[ ${5:-} == allow-demo && ${CORE_PROJECTION_DAMAGED:-0} == 0 &&
+            $CORE_EXPLICIT_KIND == demo && $CORE_KIND == application &&
             $CORE_SESSION == managed ]] && _core_valid_runner "$CORE_RUNNER" &&
             [[ -z "$legacy" || "$legacy" == "$CORE_RUNNER" ]]; then
             CORE_KIND=demo

@@ -316,6 +316,8 @@ test('architecture checks catch a renamed partial implementation outside entry p
     write('lib/discovery.cjs', "module.exports=require('@magelens/core/coverage-command/v1').discoverSuite;");
     write('lib/discovery.test.cjs', altered);
     git('add', 'lib/discovery.test.cjs');
+    assert.throws(() => checkArchitecture(cwd), /Shared control flow.*lib\/discovery.test.cjs/);
+    write('lib/discovery.test.cjs', "const assert = require('node:assert/strict'); assert.ok(require('./discovery.cjs'));");
     checkArchitecture(cwd);
     write('lib/nested.mjs', 'cypress.run({});');
     git('add', 'lib/nested.mjs');
@@ -392,7 +394,14 @@ test('suite publication checks the exit status against current-run failures, inc
     const outcome = (cli, id = run.id) => reportOutcome(run, 'cli', results, {run: id, cli});
     assert.equal(outcome(1).failed, 1);
     assert.throws(() => outcome(1, 'stale'), /another run/);
-    for (const code of [undefined, '1', 0, -1, 0.1, 256]) assert.throws(() => outcome(code), /exit status/);
+    for (const code of [undefined, '1', 0, -1, 0.1, 129, 130, 137, 143, 256]) assert.throws(() => outcome(code), /exit status/);
+    for (const status of ['interrupted', 'timedout', 'unknown']) {
+        results.status = status;
+        assert.throws(() => outcome(1), /exit status/);
+    }
+    results.status = 'failed';
+    results.tests[0].status = 'interrupted';
+    assert.throws(() => outcome(1), /exit status/);
 });
 
 test('pinned result identity requires the reported Chrome name and exact version', () => {

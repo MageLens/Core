@@ -131,6 +131,7 @@ test('Playwright distinguishes last-attempt status from declared expectations an
     assert.deepEqual(raw.tests.map(t => t.status), ['failed', 'passed', 'timedOut', 'interrupted', 'passed', 'skipped', 'pending']);
     assert.equal(raw.totalFailed, 3);
     const report = playwrightResults('id', 'failed', cases, {annotation: 'browser', useOutcome: true});
+    assert.equal(report.interrupted, true);
     assert.deepEqual(report.tests.map(t => t.status), ['passed', 'failed', 'failed', 'failed', 'passed', 'skipped', 'pending']);
     assert.deepEqual(report.browser, browser);
     assert.equal(matchesSpecs(report, expected), true);

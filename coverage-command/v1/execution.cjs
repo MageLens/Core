@@ -138,7 +138,10 @@ function reportOutcome(run, runner, results, exits, {file, executionCount} = {})
         : recordedOutcome(file, {...run, runner}, results);
     const failed = outcome.failed > 0;
     const code = exits[runner];
-    if (!Number.isInteger(code) || code < 0 || code > 255 || (code !== 0) !== failed || (outcome.status === 'failed') !== failed) {
+    const complete = [undefined, 'passed', 'finished', 'failed'].includes(results.status) &&
+        !results.interrupted && !results.failures && !results.tests.some(test => test.status === 'interrupted');
+    if (!complete || !Number.isInteger(code) || code < 0 || code >= 128 ||
+        (code !== 0) !== failed || (outcome.status === 'failed') !== failed) {
         throw new Error(`The ${name} suite ended with exit status ${code} and run status ${results.status ?? 'none'} but reported ${outcome.failed} failed tests`);
     }
     if (runner !== 'cli') {

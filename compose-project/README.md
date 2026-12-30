@@ -13,6 +13,8 @@ Use Bash 3.2 or newer. Resolve the installed entry point with `require.resolve('
 | Function | Behavior |
 | --- | --- |
 | `core_compose_setting FILE KEY DEFAULT` | Reads an uppercase setting from the environment, a literal dotenv assignment or the supplied default. |
+| `core_valid_port PORT` | Checks one canonical decimal port from 1 through 65535. |
+| `core_compose_ports [normalize]` | Validates distinct HTTP, HTTPS and viewer ports, defaulting to 80, 443 and 6080. The `normalize` policy accepts padded decimals for templates. Node callers use `composePorts(environment)` from `@magelens/core/compose-project/v1/ports` for that policy. The same module exports `viewerPort(environment)` for the current and legacy viewer settings. |
 | `core_valid_compose_project NAME` | Checks a project name without printing it. |
 | `core_compose_environment_project COMPOSE [ARG...]` | Prints the validated name resolved by `COMPOSE [ARG...] config --environment`. Requires one project name and a successful command. |
 | `core_configure_application_domain FILE DEFAULT [REQUESTED]` | Selects the argument, environment, saved value or default, in that order. Prompts on a terminal before using the default. Lowercases and validates the hostname, saves it and exports `APPLICATION_DOMAIN`. |

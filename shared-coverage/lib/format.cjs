@@ -17,8 +17,9 @@ function checkTotals({covered, total}) {
         throw new Error('Invalid coverage totals');
 }
 
-function formatRatio(metric) {
+function formatRatio(metric, {allowEmpty = false} = {}) {
     checkTotals(metric);
+    if (!metric.total && allowEmpty) return formatPercent(null);
     if (!metric.total) throw new Error('Empty coverage denominator');
     return formatPercent(100 * metric.covered / metric.total);
 }

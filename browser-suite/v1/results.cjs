@@ -83,6 +83,9 @@ function playwrightResults(run, status, cases, {annotation, useOutcome = false})
     const tests = cases.map(test => ({title: test.title, status: playwrightState(test, useOutcome)}));
     return {
         schema: 1, runner: 'playwright', run, status, browser: reportedBrowser(cases, annotation),
+        // Outcome normalization can map interrupted attempts to a failed test.
+        // Keep the distinction for consumers that publish actual test failures.
+        ...(cases.some(test => test.results.some(result => result.status === 'interrupted')) ? {interrupted: true} : {}),
         ...testCounts(tests), specs: [...new Set(cases.map(playwrightSpec))].sort(), tests
     };
 }

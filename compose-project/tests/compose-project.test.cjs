@@ -352,3 +352,25 @@ core_compose_environment_project compose -f app.yaml`;
         assert.doesNotMatch(result.stderr, /OTHER|value/);
     }
 });
+
+test('application and viewer ports use one decimal range and distinctness check for shell and templates', t => {
+    const f = workspace(t);
+    const valid = value => f.run('core_valid_port "$1"', [value]).status === 0;
+    for (const port of ['0', '08', '65536', '1 + 1', '-1', '123456789012345678901']) assert.equal(valid(port), false);
+    for (const port of ['1', '65535']) assert.equal(valid(port), true);
+    const script = 'core_compose_ports; echo "$APPLICATION_PORT $APPLICATION_HTTPS_PORT $RUNNER_VIEW_PORT"';
+    assert.equal(f.run(script).stdout, '80 443 6080\n');
+    const {composePorts} = require('@magelens/core/compose-project/v1/ports');
+    assert.equal(composePorts({CYPRESS_VIEW_PORT: '8081'}).RUNNER_VIEW_PORT, '8081');
+    assert.equal(composePorts({RUNNER_VIEW_PORT: '8082', CYPRESS_VIEW_PORT: '8081'}).RUNNER_VIEW_PORT, '8082');
+    assert.deepEqual(composePorts({APPLICATION_PORT: '00089', RUNNER_VIEW_PORT: '65535'}), {
+        APPLICATION_PORT: '89', APPLICATION_HTTPS_PORT: '443', RUNNER_VIEW_PORT: '65535'
+    });
+    assert.equal(f.run(script, [], {APPLICATION_PORT: '089'}).status, 1);
+    for (const value of ['0', '65536', '443', '80', '1+1', '123\n', '$(exit 1)', '6'.repeat(32)]) {
+        const env = {RUNNER_VIEW_PORT: value};
+        assert.equal(f.run(script, [], env).status, 1);
+        assert.throws(() => composePorts(env), /Invalid|different/);
+    }
+    assert.throws(() => composePorts({RUNNER_VIEW_PORT: '00443'}), /different/);
+});

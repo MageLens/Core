@@ -102,10 +102,16 @@ Call `discoverSuite(runner, file)` before changes. This reads the checkout's nat
 
 Use `core_browser_commands` for the warm-up and selected suite argument arrays. `browserReport` loads results for a validated runner. `recordedOutcome` validates a prepared browser run against its saved selection and any filtered project plan before a report can be published. Older raw report inputs can be inspected but cannot start a managed browser. Leading help needs no package. Parsing other arguments offline requires the verified archive in the bootstrap cache.
 
+### Preparing evidence
+
+Call `prepareRun({runner, scope, javascriptBaselineHash, metadata})` after selection and source checks. It replaces stale output, creates a fresh run and binds its ID to the serialized JavaScript scope. Pass the digest from `instrumentScope` or the verified cache. Supply output paths in `retain` for bind mounts whose contents should be cleared in place. The PHP evidence directory is always created. Supply additional collector names in `extraCollectors` and a numeric `rawMode` for collectors writing as a different user.
+
+Use `pcovScopeIni(roots, {exclude, includeDirectory})` for the PHP startup filter. Roots are literal source paths, and `exclude` is the adapter's directory expression. Call `announceViewer(defaultPort)` after initialization. Omit the default when only explicitly published ports are accessible.
+
 ### Publication checks
 
 - Use `preparedSelection(file, run, results, policy)` to bind the inventory to a prepared run. For installations storing both a selection and a spec list in the run descriptor, pass `{requireSpecs: true}` here and in the `runBrowser` policy. Both must match the saved inputs. Use `checkBrowserIdentity(results, run.browser)` to require the pinned Chrome version in a report.
-- Use `reportOutcome(run, runner, results, exits, {file, executionCount})` when failed tests can provide publishable coverage. Supply the saved selection path and a callback counting observed browser executions. The `cli` suite uses individual test details. Exit status, run identity and test failures must agree.
+- Use `reportOutcome(run, runner, results, exits, {file, executionCount})` when failed tests can provide publishable coverage. Supply the saved selection path and a callback counting observed browser executions. The `cli` suite uses individual test details. Exit status, run identity and test failures must agree. Interruptions, signal exits and runner failures block publication even if a test also failed.
 - Call `checkCollection(run, php, js, options)` before generating any combined report. Set `options.cli` to `'required'` and pass `cliResults` plus an optional `commandTools` allowlist, or declare `'unsupported'`. Required CLI results must have a current run ID and a nonnegative safe integer command count, including zero. Each command needs a distinct current-run PHP record. Require the PHP collection mode and current-run evidence on every request and command. Manifest records must be hit-only and discovery records must be full exports. Pass additional covered and total pairs as `options.totals`.
 - Use `checkReportPages(files, directory)` to verify the expected HTML pages. Prepare SVGs with the [shared badge renderer](../shared-coverage/README.md#badges) before writing reports.
 

@@ -382,6 +382,9 @@ test('a runner-only projection can be rebuilt with an explicit installer selecti
         assert.equal(f.run(read).status, 1);
         assert.equal(f.run(install).status, 1);
         assert.equal(f.read('runner'), data);
+        const switchKind = install.replace(' keep', ' keep allow-demo');
+        assert.equal(f.run(switchKind, ['--demo', '--playwright']).status, 1);
+        assert.equal(f.read('runner'), data);
         assert.equal(f.run(install, ['--playwright']).status, 0);
         assert.equal(f.read('runner'), 'playwright\n');
     }

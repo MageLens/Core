@@ -270,4 +270,4 @@ function selectionOutcome(selection, report, {root = process.cwd(), run, plan} =
 module.exports = {readConfig, validateConfig, vendorRoots, specPatterns, checkRunner, discoverSpecs, playwrightSpecMatch, playwrightSelection,
     NoSpecsError, readSelection, writeSelection, discoverForCommand, expectedSpecs, selectionOutcome};
 
-Object.assign(module.exports, require('./execution.cjs'));
+Object.assign(module.exports, require('./execution.cjs'), require('./prepare.cjs'));
