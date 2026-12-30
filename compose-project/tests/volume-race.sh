@@ -21,6 +21,13 @@ cleanup() {
 [[ -z "$(core_compose_volume store)" ]]
 trap cleanup EXIT
 
+# Check the actual Docker daemon before either checkout owns the project.
+verify_first() { core_verify_compose_checkout "$scratch/first" store org.example.checkout "$1"; }
+core_dispatch_compose : verify_first : up --help
+core_dispatch_compose : verify_first : --dry-run run --rm runner true
+core_compose_runner_probe : verify_first : node discover.cjs
+[[ -z "$(core_compose_volume store)" ]]
+
 claim() {
     if core_verify_compose_checkout "$scratch/$1" store org.example.checkout up 2>"$scratch/$1/log"; then
         echo claimed > "$scratch/$1/result"
@@ -41,6 +48,9 @@ case "$winner" in
 esac
 [[ $(cat "$winner/result") == claimed && $(cat "$loser/result") == refused ]]
 core_verify_compose_checkout "$winner" store org.example.checkout up
+verify_loser() { core_verify_compose_checkout "$loser" store org.example.checkout "$1"; }
+if core_compose_runner_probe : verify_loser : node discover.cjs 2>"$loser/log"; then exit 1; fi
+grep -q 'belongs to another checkout' "$loser/log"
 if core_verify_compose_checkout "$loser" store org.example.checkout down 2>"$loser/log"; then exit 1; fi
 grep -q 'belongs to another checkout' "$loser/log"
 printf 'PASS: only the winning checkout can reuse the database volume.\n'

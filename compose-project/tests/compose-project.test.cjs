@@ -14,13 +14,14 @@ const entry = require.resolve('@magelens/core/compose-project/v1');
 const domain = 'core_configure_application_domain settings demo.test "$1"; printf %s "$APPLICATION_DOMAIN"';
 const resolve = 'core_resolve_compose_project settings pin demo "$@"; printf %s "$COMPOSE_PROJECT_NAME"';
 const install = resolve + '; core_save_compose_project settings pin';
-const command = `
+const checkout = `
 resolve_name() { core_resolve_compose_project settings pin demo "$1"; }
 check_owner() {
     core_verify_compose_checkout "$PWD" store test.checkout "$1" || return 1
     printf '%s ' "$1"
 }
-core_check_compose_command resolve_name check_owner "$@" || exit 1
+`;
+const command = checkout + `core_check_compose_command resolve_name check_owner "$@" || exit 1
 printf %s "$COMPOSE_PROJECT_NAME"`;
 
 function workspace(t, settings = '') {
@@ -147,7 +148,7 @@ docker() {
     assert.match(f.run(script, ['ps'], {OWNER: '/elsewhere'}).stderr, /second containers from another checkout/);
 });
 
-const volumeScript = `
+const volumeDocker = `
 docker() {
     printf '%s\\n' "$*" >> calls
     [[ "$1" == volume ]] || return 0
@@ -159,7 +160,8 @@ docker() {
         *) return 42 ;;
     esac
 }
-` + command;
+`;
+const volumeScript = volumeDocker + command;
 
 test('detached database volumes require a matching owner even without containers', t => {
     for (const owner of ['self', '/another', '']) {
@@ -213,4 +215,127 @@ core_verify_compose_containers "$PWD"`;
     assert.equal(first.run(script, [], env).status, 0);
     assert.match(second.run(script, [], env).stderr, /another checkout/);
     for (const checkout of [first, second]) assert.equal(checkout.read('calls'), 'ps\n');
+});
+
+test('help and dry runs check all existing ownership without claiming missing storage', t => {
+    const f = workspace(t);
+    const cases = [
+        ['up', '--help'], ['--dry-run', 'run', '--rm', 'runner', 'true'],
+        ['--help=true', 'create'], ['--dry-run=T', '-pdemo', 'run', '--rm', 'runner'],
+        ['--profile', 'all', 'up', 'db', '--dry-run=True'], ['--', 'up', '-h'],
+        ['up', '-dwh'], ['run', '-iTh'], ['create', '-yh'], ['run', '-dh=1'],
+        ['run', '-de', 'VAR=1', '--help'], ['up', '-t', '60', '--dry-run'],
+        ['create', '--scale', 'runner=1', '--dry-run'], ['up', '--attach', 'db', '-h'],
+        ['run', '-w', '/app', '--dry-run', 'runner'], ['run', '--publish', '3000', '-h'],
+        ['run', '-p', '3000', '-h'], ['run', '--entrypoint', 'sh', '-h'],
+        ['--dry-run=false', 'up', '--dry-run'], ['create', '--help=false', '-h=TRUE']
+    ];
+    for (const args of cases) {
+        f.write('calls', '');
+        const result = f.run(volumeScript, args, {EXISTING: '', OWNER: f.cwd, FAIL: ''});
+        assert.equal(result.status, 0, args.join(' ') + ': ' + result.stderr);
+        assert.match(f.read('calls'), /volume ls/);
+        assert.doesNotMatch(f.read('calls'), /volume create/, args.join(' '));
+        const foreign = f.run(volumeScript, args, {EXISTING: 'demo_store', OWNER: '/foreign', FAIL: ''});
+        assert.equal(foreign.status, 1, args.join(' '));
+        assert.match(foreign.stderr, /another checkout/);
+    }
+});
+
+test('disabled booleans, values, -- and service flags cannot bypass volume reservation', t => {
+    const f = workspace(t);
+    for (const args of [
+        ['--dry-run', 'up', '--dry-run=false'], ['create', '-yh=false', 'db'],
+        ['--help', 'up', '-h=0'], ['run', '--dry-run=f', 'runner'],
+        ['--profile', '--dry-run', 'create'], ['--file', '--help', 'up'],
+        ['run', '-de', '--dry-run', 'runner'], ['run', '-wh', 'runner'],
+        ['run', '--entrypoint', '--help', 'runner'], ['run', '-p', '--help', 'runner'],
+        ['create', '--scale', '--dry-run', 'db'], ['up', '--attach', '--help', 'db'],
+        ['run', 'runner', '--help'], ['run', 'runner', 'tool', '--dry-run'],
+        ['run', '--', 'runner', '-h'], ['up', '--', 'db', '--dry-run']
+    ]) {
+        f.write('calls', '');
+        const result = f.run(volumeScript, args, {EXISTING: '', OWNER: f.cwd, FAIL: ''});
+        assert.equal(result.status, 0, args.join(' ') + ': ' + result.stderr);
+        assert.match(f.read('calls'), /volume create/, args.join(' '));
+    }
+});
+
+test('legacy installations without a pin cannot switch away from their saved database', t => {
+    const f = workspace(t, 'COMPOSE_PROJECT_NAME=owned\n');
+    const script = 'core_resolve_compose_project settings pin demo "$1" marker other';
+    assert.equal(f.run(script, ['new']).status, 0);
+    f.write('other', 'installed');
+    for (const [args, env] of [[['foreign'], {}], [[''], {COMPOSE_PROJECT_NAME: 'foreign'}]]) {
+        assert.match(f.run(script, args, env).stderr, /different database volumes/);
+    }
+    assert.equal(f.run(script, ['owned'], {COMPOSE_PROJECT_NAME: 'foreign'}).status, 0);
+    assert.equal(f.read('settings'), 'COMPOSE_PROJECT_NAME=owned\n');
+});
+
+test('a disposable runner probe checks existing ownership, never reserves and propagates an empty suite', t => {
+    const f = workspace(t);
+    const probe = volumeDocker + checkout + `
+runner() { printf '%s\\n' "$*" >> calls; return 3; }
+core_compose_runner_probe resolve_name check_owner runner "$@"`;
+    for (const [EXISTING, OWNER, expected] of [['', f.cwd, 3], ['demo_store', f.cwd, 3], ['demo_store', '/foreign', 1]]) {
+        f.write('calls', '');
+        const result = f.run(probe, ['node', 'discover.cjs'], {EXISTING, OWNER, FAIL: ''});
+        assert.equal(result.status, expected, result.stderr);
+        const calls = f.read('calls');
+        assert.doesNotMatch(calls, /volume create/);
+        assert.equal(calls.includes('volume inspect'), !!EXISTING);
+        assert.equal(calls.includes('run --rm --no-deps -T runner node discover.cjs'), expected === 3);
+    }
+});
+
+test('checked dispatch rejects malformed flags before mutation and preserves exact service arguments and status', t => {
+    const f = workspace(t);
+    const dispatch = volumeDocker + checkout + `
+execute() { printf '%s\\n' "$@" > arguments; return 3; }
+core_dispatch_compose resolve_name check_owner execute "$@"`;
+    const env = {EXISTING: '', OWNER: f.cwd, FAIL: ''};
+    for (const args of [['--file'], ['--dry-run=invalid', 'up'], ['up', '--help='], ['run', '-dh=yes'],
+        ['create', '--scale'], ['run', '--entrypoint'], ['up', '--wait-timeout']]) {
+        assert.equal(f.run(dispatch, args, env).status, 1, args.join(' '));
+        for (const file of ['calls', 'arguments']) assert.ok(!fs.existsSync(path.join(f.cwd, file)));
+    }
+    const args = ['-p', 'demo', 'run', '--rm', 'runner', 'tool', '--help', 'arg with spaces', ''];
+    const foreign = f.run(dispatch, args, {...env, EXISTING: 'demo_store', OWNER: '/foreign'});
+    assert.equal(foreign.status, 1);
+    assert.ok(!fs.existsSync(path.join(f.cwd, 'arguments')));
+    assert.equal(f.run(dispatch, args, env).status, 3);
+    assert.equal(f.read('arguments'), args.join('\n') + '\n');
+    assert.match(f.read('calls'), /volume create/);
+});
+
+test('adapter settings use the environment, last literal assignment or fallback without evaluating input', t => {
+    const f = workspace(t);
+    const script = 'core_compose_setting settings PORT 8080';
+    assert.equal(f.run(script).stdout.trim(), '8080');
+    f.write('settings', 'PORT=81\nPORT = "8888" # current\r\nOTHER=$(touch unexpected)\n');
+    assert.equal(f.run(script).stdout.trim(), '8888');
+    assert.equal(f.run(script, [], {PORT: '9999'}).stdout.trim(), '9999');
+    assert.equal(f.run('core_compose_setting settings "$1" demo', ['PORT[0]']).status, 1);
+    assert.ok(!fs.existsSync(path.join(f.cwd, 'unexpected')));
+});
+
+test('native Compose project resolution requires one valid name from a successful config invocation', t => {
+    const f = workspace(t);
+    const script = `
+compose() {
+    [[ "$*" == '-f app.yaml config --environment' ]] || return 1
+    printf 'OTHER=value\\n%s\\n' "$OUTPUT"
+    return "$STATUS"
+}
+core_compose_environment_project compose -f app.yaml`;
+    const valid = 'COMPOSE_PROJECT_NAME=9_client-shop';
+    assert.equal(f.run(script, [], {OUTPUT: valid, STATUS: '0'}).stdout, '9_client-shop\n');
+    for (const [OUTPUT, STATUS] of [['', '0'], ['COMPOSE_PROJECT_NAME=Invalid', '0'], [valid, '1'],
+        [valid + '\n' + valid, '0']]) {
+        const result = f.run(script, [], {OUTPUT, STATUS});
+        assert.equal(result.status, 1);
+        assert.equal(result.stdout, '');
+        assert.doesNotMatch(result.stderr, /OTHER|value/);
+    }
 });

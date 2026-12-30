@@ -1,0 +1,19 @@
+# Copyright (c)  MageLens
+# SPDX-License-Identifier: Elastic-2.0
+# License: see LICENSE in the repository root.
+
+name: Compare coordinated implementations
+description: Compare three public adapter trees and this immutable Core action
+inputs:
+  candidates:
+    description: Three repository and revision pairs, one per line
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        CANDIDATES: ${{ inputs.candidates }}
+        CORE_REVISION: ${{ github.action_ref }}
+        TRIGGER_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+      run: node "$GITHUB_ACTION_PATH/joint.cjs"

@@ -12,9 +12,7 @@ const {reportSchemaVersion, versionReportData} = require('./data.cjs');
 const template = name => fs.readFileSync(path.join(__dirname, '..', 'templates', name + '.mustache'), 'utf8');
 const names = ['page', 'table', 'source', 'details', 'audit', 'overview', 'metric', 'directory'];
 const templates = Object.fromEntries(names.map(name => [name, template(name)]));
-const escapeHtml = value => String(value).replace(/[&<>"']/g, character => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-})[character]);
+const {escapeHtml, formatPercent} = require('./format.cjs');
 
 const render = (name, data) => Mustache.render(templates[name], data, templates, {escape: escapeHtml});
 
@@ -35,7 +33,7 @@ function renderSource(source, lines, notes = []) {
 function metric(covered, total, percent = total ? covered / total * 100 : null) {
     return {
         covered, total, percent,
-        text: percent === null ? 'N/A' : percent.toFixed(2) + '%',
+        text: formatPercent(percent),
         level: percent === null ? '' : percent >= 90 ? 'success' : percent >= 50 ? 'warning' : 'danger'
     };
 }
@@ -66,5 +64,5 @@ function writeTreeScript(file) {
     fs.copyFileSync(path.join(__dirname, '..', 'assets', 'tree.js'), file);
 }
 
-module.exports = {adapters, hierarchy, encodePath, escapeHtml, link, metric, page, render, renderDirectory, renderSource,
+module.exports = {...require('./badges.cjs'), adapters, hierarchy, encodePath, escapeHtml, link, metric, page, render, renderDirectory, renderSource,
     reportSchemaVersion, versionReportData, writePage, writeStyles, writeTreeScript};

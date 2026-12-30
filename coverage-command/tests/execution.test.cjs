@@ -201,6 +201,11 @@ test('recorded outcomes validate an embedded selection without a separate select
         run.selection = {...selection, id:'other'};
         assert.throws(()=>api.recordedOutcome('selection',run,results), /inventory changed/);
         delete run.selection;
+        assert.throws(()=>api.preparedSelection('selection',run,results), /Missing prepared selection/);
+        assert.throws(()=>api.recordedOutcome('selection',run,results), /Missing prepared selection/);
+        assert.throws(()=>api.preparedSelection('selection',{...run,selection},results,{requireSpecs:true}), /inventory/);
+        assert.throws(()=>api.preparedSelection('selection',{...run,selection,specs:null},results), /inventory/);
+        assert.throws(()=>api.recordedOutcome('selection',{...run,selectionId:''},results), /inventory/);
         require('node:fs').writeFileSync('legacy', JSON.stringify({schema:1,runner:'cypress',specs:selection.specs}));
         assert.equal(api.recordedOutcome('legacy',run,results).status,'passed');`);
 });
@@ -317,30 +322,82 @@ test('architecture checks catch a renamed partial implementation outside entry p
     assert.throws(() => checkArchitecture(cwd), /Local runner implementation in lib\/nested.mjs/);
 });
 
-test('publication validates run identity, request, optional command and collector totals together', () => {
+test('publication validates run identity, request, required command and collector totals together', () => {
     const {checkCollection} = require(api);
-    const request = {mode: 'hit-only'};
-    const php = {run: 'current', requests: [request], commands: [request], collection: 'manifest', covered: 1, total: 2};
-    const check = (change = {}, extra = {}) => checkCollection({id: 'current'}, {...php, ...change},
+    const request = {run: 'current', mode: 'hit-only'};
+    const command = {...request, commandId: '1'.repeat(32), tool: 'console'};
+    const php = {run: 'current', requests: [request], commands: [command], collection: 'manifest', covered: 1, total: 2};
+    const required = {cli: 'required', cliResults: {run: 'current', commands: 1}, commandTools: ['console']};
+    const check = (change = {}, extra = required) => checkCollection({id: 'current'}, {...php, ...change},
         {total: {statements: {covered: 0, total: 0}}}, extra);
-    check({commands: undefined});
-    check({}, {commands: 1});
-    for (const change of [{run: 'stale'}, {requests: []}, {requests: [{}]}, {covered: 3}]) assert.throws(() => check(change));
-    assert.throws(() => check({commands: [{}]}, {commands: 1}), /native hit-only/);
-    assert.throws(() => check({}, {commands: 2}), /CLI PHP/);
-    assert.throws(() => check({}, {totals: [{covered: NaN, total: 3}]}), /Invalid coverage totals/);
+    check({commands: undefined}, {cli: 'unsupported'});
+    check({}, required);
+    for (const change of [{run: 'stale'}, {requests: []}, {requests: [{}]}, {covered: 3}, {covered: 0.1},
+        {requests: [command]}, {requests: [{...request, run: 'stale'}]}]) assert.throws(() => check(change));
+    assert.throws(() => check({commands: [{...command, mode: 'full'}]}), /native hit-only/);
+    const full = {collection: 'full-discovery', requests: [{...request, mode: 'full'}], commands: [{...command, mode: 'full'}]};
+    check(full);
+    assert.throws(() => check({...full, commands: [command]}), /native full/);
+    assert.throws(() => check({collection: 'other'}), /collection mode/);
+    assert.throws(() => check({}, {...required, cliResults: {...required.cliResults, commands: 2}}), /CLI PHP/);
+    assert.throws(() => check({}, {...required, totals: [{covered: NaN, total: 3}]}), /Invalid coverage totals/);
+});
+
+test('missing evidence cannot disable the declared CLI collector', () => {
+    const {checkCollection} = require(api);
+    const record = {commandId: '1'.repeat(32), run: 'current', tool: 'console'};
+    const required = {cli: 'required', commandTools: ['console']};
+    const check = (options, commands) => checkCollection({id: 'current'},
+        {run: 'current', requests: [{run: 'current'}], commands, covered: 1, total: 1},
+        {total: {statements: {covered: 0, total: 0}}}, options);
+    const count = commands => ({...required, cliResults: {run: 'current', commands}});
+    check(count(0), []);
+    check(count(1), [record]);
+    check({cli: 'unsupported'}, undefined);
+    for (const policy of [undefined, {}, required, {cli: 'optional'}, {commands: undefined},
+        {...required, cliResults: {run: 'stale', commands: 0}}]) assert.throws(() => check(policy, []), /CLI/);
+    for (const n of [undefined, null, false, '0', -1, 0.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1])
+        assert.throws(() => check(count(n), []), /CLI command count/);
+    for (const change of [{commandId: 'bad'}, {commandId: undefined}, {run: undefined}, {run: 'stale'}, {tool: 'unknown'},
+        {tool: null}, {attempt: 'bad'}, {uri: '/'}])
+        assert.throws(() => check(count(1), [{...record, ...change}]), /CLI/);
+    for (const records of [null, undefined, {}, [record]]) assert.throws(() => check(count(0), records), /CLI/);
+    assert.throws(() => check(count(2), [record, record]), /CLI/);
+    assert.throws(() => check({cli: 'unsupported'}, [record]), /CLI/);
+    assert.throws(() => check({...count(0), cli: 'unsupported'}, []), /CLI/);
 });
 
 test('collection requires an identified run and arrays of PHP evidence outside manifest mode', () => {
     const {checkCollection} = require(api);
     const check = (id, requests, commands = []) => checkCollection({id}, {run: id, requests, commands, covered: 1, total: 1},
-        {total: {statements: {covered: 1, total: 1}}}, {commands: commands.length});
+        {total: {statements: {covered: 1, total: 1}}}, {cli: 'required', cliResults: {run: id, commands: commands.length}});
     check('current', [{}]);
     for (const id of [undefined, null, '', '  ', 1]) assert.throws(() => check(id, [{}]));
     for (const records of ['x', {length: 1}, [null]]) {
         assert.throws(() => check('current', records));
         assert.throws(() => check('current', [{}], records));
     }
+});
+
+test('suite publication checks the exit status against current-run failures, including failed CLI tests', () => {
+    const {reportOutcome} = require(api);
+    const run = {id: 'current'};
+    const results = {run: run.id, totalTests: 1, totalPassed: 0, totalFailed: 1, totalSkipped: 0, totalPending: 0,
+        tests: [{status: 'failed', title: 'some failure'}]};
+    const outcome = (cli, id = run.id) => reportOutcome(run, 'cli', results, {run: id, cli});
+    assert.equal(outcome(1).failed, 1);
+    assert.throws(() => outcome(1, 'stale'), /another run/);
+    for (const code of [undefined, '1', 0, -1, 0.1, 256]) assert.throws(() => outcome(code), /exit status/);
+});
+
+test('pinned result identity requires the reported Chrome name and exact version', () => {
+    const {checkBrowserIdentity} = require(api);
+    const pin = {name: 'chrome-for-testing', version: '100.0.0.1'};
+    checkBrowserIdentity({browser: pin}, pin);
+    checkBrowserIdentity({browser: {...pin, name: 'chrome'}}, pin);
+    for (const browser of [undefined, {}, {...pin, name: 'chromium'}, {...pin, version: '100.0.0.2'}])
+        assert.throws(() => checkBrowserIdentity({browser}, pin), /Chrome/);
+    assert.throws(() => checkBrowserIdentity({browser: pin}, {}), /Chrome/);
 });
 
 test('result files use adapter rendering only after every output is valid', t => {

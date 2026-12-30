@@ -9,8 +9,12 @@ _core_command_error() {
     return 1
 }
 
+_core_valid_runner() {
+    [[ $1 == cypress || $1 == playwright ]]
+}
+
 core_validate_runner() {
-    [[ $1 == cypress || $1 == playwright ]] || _core_command_error "Unknown browser runner: $1"
+    _core_valid_runner "$1" || _core_command_error "Unknown browser runner: $1"
 }
 
 core_install_options() {
@@ -60,6 +64,7 @@ core_install_options() {
                 fi ;;
         esac
     done
+    CORE_EXPLICIT_KIND=$kind
     CORE_KIND=${kind:-application}
     CORE_RUNNER=${runner:-${CORE_DEFAULT_RUNNER:-cypress}}
     core_validate_runner "$CORE_RUNNER" || return 1
@@ -115,48 +120,105 @@ core_check_record_storage() {
     esac
 }
 
-_core_valid_profile() {
+_core_valid_identity() {
     [[ "$1" == demo || "$1" == application ]] &&
-        [[ "$2" == playwright || "$2" == cypress ]] &&
-        [[ "$3" == managed || ( "$1" == application && "$3" == external ) ]] &&
-        [[ "$4" == /* && "$4" != *$'\n'* && "$4" != *$'\r'* && -d "$4" && "$(cd -- "$4" && pwd -P)" == "$4" ]]
+        [[ "$2" == managed || ( "$1" == application && "$2" == external ) ]] &&
+        [[ "$3" == /* && "$3" != *$'\n'* && "$3" != *$'\r'* && -d "$3" && "$(cd -- "$3" && pwd -P)" == "$3" ]]
 }
 
-# Commit the new selection only after installation succeeds, under the workflow lock.
-core_save_profile() {
-    local file=$1 kind=$2 runner=$3 session=$4 target=$5 temporary
-    [[ ${6:-} != *$'\n'* && ${6:-} != *$'\r'* ]] || return 1
-    if ! _core_valid_profile "$kind" "$runner" "$session" "$target" || [[ -L "$file" || -d "$file" ]]; then
-        _core_command_error 'Invalid installation profile or target.'
-        return 1
-    fi
+_core_valid_profile() {
+    _core_valid_runner "$2" && _core_valid_identity "$1" "$3" "$4"
+}
+
+_core_write_profile() {
+    local file=$1 temporary
+    shift
+    [[ ! -L "$file" && ( ! -e "$file" || -f "$file" ) ]] || return 1
     temporary=$(mktemp "$file.XXXXXX") || return 1
-    if ! { if [[ -n ${6:-} ]]; then printf '%s\n' "$6"; fi
-        printf '1 %s %s %s\n%s\n' "$kind" "$runner" "$session" "$target"; } > "$temporary" || ! mv "$temporary" "$file"; then
+    if ! printf '%s\n' "$@" > "$temporary" || ! mv "$temporary" "$file"; then
         rm -f "$temporary"
         return 1
     fi
 }
 
-core_read_profile() {
-    local file=$1 version kind runner session extra target
-    CORE_SETTINGS=''
-    # Bash read skips embedded NULs. Reject them before parsing either field.
-    if [[ ! -f "$file" || -L "$file" ]] || IFS= read -r -d '' extra < "$file" || ! {
-        { [[ ${4:-} != extended ]] || IFS= read -r CORE_SETTINGS; } &&
-        IFS=' ' read -r version kind runner session extra &&
-        [[ "$version" == 1 && -z "$extra" ]] &&
-        IFS= read -r target && ! IFS= read -r extra && [[ -z "$extra" ]] &&
-        _core_valid_profile "$kind" "$runner" "$session" "$target"
-    } < "$file"; then
-        _core_command_error 'Missing or invalid installation profile. Reinstall with an explicit target and runner.'
+# Commit the new selection only after installation succeeds, under the workflow lock.
+core_save_profile() {
+    local file=$1 kind=$2 runner=$3 session=$4 target=$5
+    [[ ${6:-} != *$'\n'* && ${6:-} != *$'\r'* ]] || return 1
+    if ! _core_valid_profile "$kind" "$runner" "$session" "$target"; then
+        _core_command_error 'Invalid installation profile or target.'
         return 1
     fi
-    if [[ "${2:-$kind}" != "$kind" || "${3:-$target}" != "$target" ]]; then
-        _core_command_error 'The requested application or demo conflicts with the installed target. Reinstall first.'
+    _core_write_profile "$file" ${6:+"$6"} "1 $kind $runner $session" "$target"
+}
+
+# Compatibility fields are a projection of the selected runner, never a choice.
+core_project_runner() {
+    core_validate_runner "$CORE_RUNNER" || return 1
+    _core_write_profile "$1" "${2:+$2 }$CORE_RUNNER${3:+ $3}"
+}
+
+_core_profile_error() {
+    if [[ ! -e "$1" && ! -L "$1" ]]; then
+        _core_command_error "Missing or invalid installation profile: $1. Reinstall with ./install.sh and your original installation options."
+    else
+        _core_command_error "Missing or invalid installation profile: $1. For a known legacy profile rerun ./install.sh with your original selection. If ownership is unclear, restore a verified backup of this checkout's profile first."
+    fi
+}
+
+_core_runner_conflict() {
+    _core_command_error 'Installation profile conflict. Rerun ./install.sh with --runner=cypress or --runner=playwright and your original installation options.'
+}
+
+_core_profile_file() {
+    # Bash read skips embedded NULs. Reject them before parsing any field.
+    local text
+    [[ -f "$1" && ! -L "$1" ]] && ! IFS= read -r -d '' text < "$1"
+}
+
+# Read only plain legacy data, never shell assignments or multiple records.
+core_read_projection() {
+    local _file=$1 _line _extra
+    shift
+    if ! _core_profile_file "$_file" || ! {
+        { IFS= read -r _line || [[ -n $_line ]]; } && [[ -n $_line ]] &&
+        ! IFS= read -r _extra && [[ -z $_extra ]]
+    } < "$_file"; then
+        _core_profile_error "$_file"
+        return 1
+    fi
+    read -r "$@" <<< "$_line"
+}
+
+core_assert_target() {
+    [[ "${1:-$CORE_KIND}" == "$CORE_KIND" && "${2:-$CORE_TARGET}" == "$CORE_TARGET" ]] ||
+        _core_command_error 'The requested application or demo conflicts with the installed target. Restore the original checkout or use a separate installation.'
+}
+
+# Check identity separately so recovery can replace a damaged runner without
+# accepting an unknown format, installation kind, session or physical target.
+_core_read_identity() {
+    local file=$1 header kind runner session extra target
+    local format='^1 ([^ ]+) ([^ ]*) ([^ ]+)$'
+    CORE_SETTINGS=''
+    if ! _core_profile_file "$file" || ! {
+        { [[ ${4:-} != extended ]] || IFS= read -r CORE_SETTINGS; } &&
+        IFS= read -r header && [[ $header =~ $format ]] &&
+        kind=${BASH_REMATCH[1]} runner=${BASH_REMATCH[2]} session=${BASH_REMATCH[3]} &&
+        IFS= read -r target && ! IFS= read -r extra && [[ -z "$extra" ]] &&
+        _core_valid_identity "$kind" "$session" "$target"
+    } < "$file"; then
+        _core_profile_error "$file"
         return 1
     fi
     CORE_KIND=$kind CORE_RUNNER=$runner CORE_SESSION=$session CORE_TARGET=$target
+    core_assert_target "${2:-}" "${3:-}"
+}
+
+core_read_profile() {
+    _core_read_identity "$@" || return 1
+    _core_valid_runner "$CORE_RUNNER" ||
+        _core_command_error 'Missing or invalid installation profile runner. Reinstall with ./install.sh and an explicit selection for the same target.'
 }
 
 core_docker_preflight() {
@@ -251,7 +313,7 @@ core_coverage_command() {
     (( ! CORE_HELP )) || return 0
     if ! core_read_profile "$1" "${CORE_EXPECTED_KIND:-}" "${CORE_EXPECTED_TARGET:-}" "${CORE_PROFILE_FORMAT:-}"; then
         if [[ -n ${CORE_INSTALLED_RUNNER:-} ]]; then core_assert_runner "$CORE_INSTALLED_RUNNER" "${CORE_REMEDY:-}" || return 1; fi
-        if declare -F adapter_missing_profile >/dev/null; then adapter_missing_profile; fi
+        if [[ ! -e "$1" && ! -L "$1" ]] && declare -F adapter_missing_profile >/dev/null; then adapter_missing_profile; fi
         return 1
     fi
     if [[ ${CORE_INSTALLED_RUNNER:-$CORE_RUNNER} != "$CORE_RUNNER" || ${CORE_EXPECTED_SESSION:-$CORE_SESSION} != "$CORE_SESSION" ]]; then
@@ -285,7 +347,7 @@ core_discover_managed() {
 }
 
 core_runner_probe() {
-    if (( CORE_START )); then dc run --rm --no-deps -T runner "$@"
+    if (( CORE_START )); then dc_probe "$@"
     else dc exec -T runner "$@"; fi
 }
 
@@ -332,23 +394,88 @@ core_release_reservation() {
     if core_owns_workflow "$1" "$2"; then rm -- "$1/.runtime/workflow.lock"; fi
 }
 
-# Read the compatibility projection only for installations predating shared
-# profiles. Once a profile exists it owns runner selection.
+_core_check_projection() {
+    [[ ${1:-$CORE_RUNNER} == "$CORE_RUNNER" && ${2:-$CORE_RUNNER} == "$CORE_RUNNER" ]] ||
+        _core_runner_conflict
+}
+
+# Only installations predating shared profiles select a runner from the
+# compatibility projection. For current installations it is an assertion.
 core_saved_runner() {
     local legacy=${2:-} requested=${3:-}
     if [[ ${CORE_REQUIRE_LEGACY_RUNNER:-} == 1 && -z $legacy ]]; then _core_command_error 'Missing saved runner.'; return 1; fi
     if [[ -L $1 ]]; then _core_command_error 'Invalid installation profile.'; return 1; fi
     if [[ -f $1 && -f .runtime/installed ]]; then
         core_read_profile "$1" '' "$(pwd -P)" || return 1
-        if [[ ${legacy:-$CORE_RUNNER} != "$CORE_RUNNER" || ${requested:-$CORE_RUNNER} != "$CORE_RUNNER" ]]; then
-            _core_command_error 'Installation profile conflict. Rerun ./install.sh.'
+        _core_check_projection "$legacy" "$requested"
+    else
+        CORE_RUNNER=${requested:-${legacy:-cypress}}
+        core_validate_runner "$CORE_RUNNER"
+    fi
+}
+
+# Defer installer reconciliation until command line choices are available.
+core_read_environment() {
+    if [[ ${CORE_CHECK_STATE:-} != install ]]; then
+        core_saved_runner "$1" "$2" "${!3:-}" || return 1
+        export "$3=$CORE_RUNNER"
+    fi
+}
+
+# Reconcile only after parsing installer options. A runner argument wins
+# over the environment. Never let a choice override a different checkout.
+core_select_installation() {
+    local file=$1 legacy=${2:-} requested=${3:-} policy=${4:-default}
+    local kind=$CORE_KIND fallback=$CORE_RUNNER saved=''
+    if (( CORE_EXPLICIT_RUNNER )); then requested=$CORE_RUNNER; fi
+    if [[ -e "$file" || -L "$file" ]]; then
+        _core_read_identity "$file" '' "$(pwd -P)" || return 1
+        if [[ "$CORE_SESSION" != managed || ( "$CORE_KIND" != "$kind" && ! ( $policy == keep && -z $CORE_EXPLICIT_KIND ) ) ]]; then
+            _core_command_error 'Installation profile conflict. Keep the installed kind and session or use a separate checkout.'
+            return 1
+        fi
+        saved=$CORE_RUNNER
+        if [[ -z $requested ]]; then
+            _core_check_projection "$legacy" || return 1
+            _core_valid_runner "$saved" || { _core_runner_conflict; return 1; }
+        fi
+    elif [[ -z $requested && -n $legacy ]] && ! _core_valid_runner "$legacy"; then
+        _core_runner_conflict
+        return 1
+    fi
+    if [[ $policy == keep ]]; then fallback=${saved:-${legacy:-$fallback}}; fi
+    CORE_RUNNER=${requested:-$fallback}
+    core_validate_runner "$CORE_RUNNER"
+}
+
+# Session installers can explicitly select a new target. Refuse to replace an
+# unrecognized session, or to use a runner repair to change its target.
+core_check_session_replacement() (
+    local file=$1 next_kind=$2 target=$3 explicit=${4:-1} line extra
+    [[ -e "$file" || -L "$file" ]] || return 0
+    if ! _core_profile_file "$file"; then
+        _core_profile_error "$file"
+        return 1
+    fi
+    if { IFS= read -r line && ! IFS= read -r extra && [[ -z "$extra" ]]; } < "$file"; then
+        # The adapter translates recognized single-line legacy metadata.
+        CORE_KIND='' CORE_TARGET='' CORE_SESSION='' CORE_RUNNER=''
+        if ! declare -F adapter_legacy_session >/dev/null || ! adapter_legacy_session "$line" ||
+            ! _core_valid_identity "$CORE_KIND" "$CORE_SESSION" "$CORE_TARGET"; then
+            _core_profile_error "$file"
             return 1
         fi
     else
-        CORE_RUNNER=${requested:-${legacy:-cypress}}
+        _core_read_identity "$file" '' '' extended || return 1
+        adapter_session_settings || { _core_profile_error "$file"; return 1; }
     fi
-    core_validate_runner "$CORE_RUNNER" || return 1
-}
+    if [[ "$CORE_SESSION" == managed ]]; then core_assert_target '' "$(pwd -P)" || return 1; fi
+    if ! _core_valid_runner "$CORE_RUNNER" &&
+        [[ "$explicit" != 1 || "$next_kind" != "$CORE_KIND" || "$target" != "$CORE_TARGET" ]]; then
+        _core_command_error 'Installation profile conflict. Reinstall the same target with an explicit selection to repair the runner.'
+        return 1
+    fi
+)
 
 # Installations which must inspect a source environment first may already own
 # the lock. The identity check still precedes every change to the destination.

@@ -5,7 +5,12 @@
 
 # The caller has pinned and verified this file independently of the archive.
 # Store only the exact text that was checked, with its single final newline.
-core_cache_loader() (
+core_cache_loader() {
+    CORE_LOADER_FILE=$1
+    _core_write_loader "$@"
+}
+
+_core_write_loader() (
     local target=$1 temporary
     [[ -f $target ]] && return 0
     mkdir -p "${target%/*}" || return 1
@@ -14,7 +19,7 @@ core_cache_loader() (
     printf '%s\n' "$2" > "$temporary" && mv -f "$temporary" "$target"
 )
 
-_core_pin() {
+core_validate_pin() {
     local expected
     case "$1" in
         version) [[ $3 =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.]+)?$ ]] && return 0; expected='an exact release version' ;;
@@ -58,7 +63,7 @@ core_read_dependencies() {
         done
         [[ -n $type ]] || { printf '%s: unknown dependency key %s.\n' "$file" "$key" >&2; return 1; }
         [[ "$seen" != *" $key "* ]] || { printf '%s: duplicate key %s.\n' "$file" "$key" >&2; return 1; }
-        _core_pin "$type" "$key" "$value" || return 1
+        core_validate_pin "$type" "$key" "$value" || return 1
         seen+="$key "
         assignments+=("$key=$value")
     done < "$file"
@@ -68,15 +73,19 @@ core_read_dependencies() {
     done
     for assignment in "${assignments[@]}"; do
         export "$assignment"
-        if [[ "$print" == --print-pins && ${assignment%%=*} != *_SHA256 && ${assignment%%=*} != *_SHA512 && ${assignment%%=*} != CORE_REVISION ]]; then
+        if [[ "$print" == --print-all ]] || [[ "$print" == --print-pins && ${assignment%%=*} != *_SHA256 && ${assignment%%=*} != *_SHA512 && ${assignment%%=*} != CORE_REVISION ]]; then
             printf '%s\n' "$assignment"
         fi
     done
 }
 
 core_select_package() {
-    _core_pin release CORE_VERSION "$1" && _core_pin sha512 CORE_SHA512 "$2" || return 1
-    if [[ -n $3 ]]; then _core_pin revision CORE_REVISION "$3" || return 1; fi
+    core_validate_pin version CORE_VERSION "$1" && core_validate_pin sha512 CORE_SHA512 "$2" || return 1
+    if [[ -n $3 ]]; then core_validate_pin revision CORE_REVISION "$3" || return 1; fi
+    _core_archive_location "$@"
+}
+
+_core_archive_location() {
     CORE_ARCHIVE_ROOT=Core-${3:-$1}
     CORE_ARCHIVE_URL=https://codeload.github.com/MageLens/Core/tar.gz/${3:-refs/tags/v$1}
     CORE_ARCHIVE_DIGEST=$2 CORE_DOWNLOAD_TOOL=$4
@@ -89,7 +98,7 @@ core_configure_dependencies() {
     local revision=''
     core_read_dependencies "$file" "$print" release:CORE_VERSION sha512:CORE_SHA512 "$@" || return 1
     if [[ " $* " == *' revision:CORE_REVISION '* ]]; then revision=$CORE_REVISION; fi
-    core_select_package "$CORE_VERSION" "$CORE_SHA512" "$revision" "$transport"
+    _core_archive_location "$CORE_VERSION" "$CORE_SHA512" "$revision" "$transport"
 }
 
 verified_core_archive() (
@@ -113,6 +122,15 @@ verified_core_archive() (
     fi
     if [[ -n $temporary ]]; then mv "$temporary" "$archive" || return 1; fi
     printf '%s\n' "$archive"
+)
+
+# Populate a disposable offline cache from the verified host inputs.
+core_stage_cache() (
+    local target=$1 archive
+    archive=$(verified_core_archive) || return 1
+    mkdir -p "$target/magelens/core" "$target/magelens/bootstrap" &&
+        cp "$archive" "$target/magelens/core/" &&
+        cp "$CORE_LOADER_FILE" "$target/magelens/bootstrap/"
 )
 
 source_core() {

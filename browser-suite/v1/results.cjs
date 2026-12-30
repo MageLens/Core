@@ -131,10 +131,14 @@ function testOutcome(report, options = {}) {
     return {status: failed ? 'failed' : 'passed', passed: report.totalPassed, failed: report.totalFailed, failedTests};
 }
 
+function executedTests(outcome) {
+    return outcome.passed + outcome.failed;
+}
+
 function suitePassed(report, expectedSpecs, {allowSkipped = false, allowPending = false} = {}) {
     const success = report.runner === 'cypress' ? 'finished' : 'passed';
     return !resultError(report, {expectedSpecs}) && report.totalTests > 0 && report.status === success && !report.failures &&
         report.totalFailed === 0 && (allowSkipped || !report.totalSkipped) && (allowPending || !report.totalPending);
 }
 
-module.exports = {cypressResults, playwrightResults, matchesSpecs, validCounts, testOutcome, suitePassed};
+module.exports = {cypressResults, playwrightResults, matchesSpecs, validCounts, testOutcome, executedTests, suitePassed};

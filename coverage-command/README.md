@@ -17,6 +17,16 @@ Use `core_with_workflow_lock LOCK CALLBACK [ARGS...]` for installation. Create t
 
 Profile version 1 stores `1 KIND RUNNER SESSION` on line one and the physical target on line two. Both lines end with a newline. `core_read_profile FILE [EXPECTED_KIND [EXPECTED_TARGET]]` validates the version, fields and directory, then sets `CORE_KIND`, `CORE_RUNNER`, `CORE_SESSION` and `CORE_TARGET`. Keep platform settings separate. Resolve legacy selections explicitly during installation. A missing or ambiguous profile cannot select a demo.
 
+### Runner selection and recovery
+
+For a persistent managed checkout, read a one-line legacy record with `core_read_projection FILE FIELD...`. Pass its runner to `core_read_environment PROFILE LEGACY_RUNNER VARIABLE_NAME`. This exports the installed runner to the named variable and rejects conflicts with the environment or legacy record. Set `CORE_CHECK_STATE=install` before loading installer settings to defer this check until the installer has parsed the options.
+
+Call `core_select_installation PROFILE LEGACY_RUNNER [ENVIRONMENT_RUNNER [default|keep]]` after `core_installation_command "$@"`. An explicit installer flag takes priority over an environment selection. The `default` policy then uses the installer's default. The `keep` policy retains the installed runner and, when the kind was omitted, the installed kind. On the first upgrade it can take the runner from a legacy record. `CORE_DEMO` indicates a requested demo setup, so a plain reinstall need not repeat demo setup. Use `core_project_runner FILE [PREFIX [SUFFIX]]` to write a compatibility record from the selected runner. Commit the authoritative profile only after setup succeeds.
+
+A runner mismatch or damaged runner field requires an explicit selection. Core checks the version, installation kind, session and physical directory before allowing repair. Restore a verified backup when these fields cannot be recovered. Coverage only asserts the installed selection with `--runner=cypress|playwright`.
+
+For extended profiles, call `core_check_session_replacement PROFILE KIND TARGET [EXPLICIT_SELECTION]` under the lock before changing the session. Pass `CORE_EXPLICIT_RUNNER` for managed sessions. The adapter validates its settings line in `adapter_session_settings` and can translate a single legacy record in `adapter_legacy_session LINE` by setting the four profile fields. A malformed runner can only be replaced on the same target. Use `core_assert_target KIND TARGET` to check an already loaded profile.
+
 ## Running coverage
 
 ```bash
@@ -51,6 +61,8 @@ The example checks Docker, Compose 2.24.4 or newer and storage (empty, raw or co
 
 ## Discovery
 
+For Compose workflows, pass `core_runner_probe` to `core_discover_managed`. It uses `dc exec -T runner` for running services. With `--start` it first calls the adapter's `dc_probe`, which delegates to [`core_compose_runner_probe`](../compose-project/README.md#contract-v1) with the same project, ownership and execution callbacks as `dc`. This disposable probe can return status 3 without claiming a database volume or starting application services.
+
 Use a fresh selection path under the lock. Keep service startup, cache changes, fixture setup and report replacement in the execution callback. Discovery must return the Node process status unchanged, including 3 for an empty managed suite. An external session bypasses managed discovery and receives the explicit `external` argument.
 
 ```js
@@ -77,7 +89,14 @@ Capture `CORE_INITIAL_STATE=$(core_installation_state)` before reading installat
 
 Call `discoverSuite(runner, file)` before changes. This reads the checkout's native configuration and records the selected inputs, a unique identifier and the Playwright files in each project. `selectedSuite(file, runner)` verifies that snapshot. Pass `--selection FILE` to an entry point calling `runBrowser(runner, options)`. Its separate `--warmup` mode accepts initialization and readiness hooks. Use `reporter(options)` for Playwright results. For a native suite with separate reporting, use `executeSuite(runner, file, {native: true, directory})`. Both routes restrict the runner through configuration files without expanding the inventory into process arguments.
 
-Use `core_browser_commands` for the warm-up and selected suite argument arrays. `browserReport` loads results for a validated runner. `checkCollection` verifies current PHP request evidence, optional CLI evidence and collector totals. `writeResultBadges` writes the files rendered by adapter callbacks after the adapter approves publication. `recordedOutcome` validates a prepared browser run against its saved selection and any filtered project plan before a report can be published. Older raw report inputs can be inspected but cannot start a managed browser. Leading help needs no package. Parsing other arguments offline requires the verified archive in the bootstrap cache.
+Use `core_browser_commands` for the warm-up and selected suite argument arrays. `browserReport` loads results for a validated runner. `recordedOutcome` validates a prepared browser run against its saved selection and any filtered project plan before a report can be published. Older raw report inputs can be inspected but cannot start a managed browser. Leading help needs no package. Parsing other arguments offline requires the verified archive in the bootstrap cache.
+
+### Publication checks
+
+- Use `preparedSelection(file, run, results, policy)` to bind the inventory to a prepared run. For installations storing both a selection and a spec list in the run descriptor, pass `{requireSpecs: true}` here and in the `runBrowser` policy. Both must match the saved inputs. Use `checkBrowserIdentity(results, run.browser)` to require the pinned Chrome version in a report.
+- Use `reportOutcome(run, runner, results, exits, {file, executionCount})` when failed tests can provide publishable coverage. Supply the saved selection path and a callback counting observed browser executions. The `cli` suite uses individual test details. Exit status, run identity and test failures must agree.
+- Call `checkCollection(run, php, js, options)` before generating any combined report. Set `options.cli` to `'required'` and pass `cliResults` plus an optional `commandTools` allowlist, or declare `'unsupported'`. Required CLI results must have a current run ID and a nonnegative safe integer command count, including zero. Each command needs a distinct current-run PHP record. Pass additional covered and total pairs as `options.totals`.
+- Use `checkReportPages(files, directory)` to verify the expected HTML pages. Prepare SVGs with the [shared badge renderer](../shared-coverage/README.md#badges) before writing reports.
 
 Playwright discovery starts with the default projects and includes their dependencies and teardowns. Projects marked `default: false` participate only when required by those projects. If the selected projects have no specs, discovery exits 3.
 
@@ -88,3 +107,9 @@ Playwright plans and reports list each project's name and checkout-relative spec
 Saved suites reject focused tests, sharding, positional filters and command-line selection overrides such as `--project` and `--grep`. The Playwright `args` option accepts `--output`, `--workers` (`-j`), `--retries`, `--timeout`, `--trace`, `--global-timeout`, `--max-failures`, `--headed`, `--quiet`, `--fully-parallel`, `--fail-on-flaky-tests` and `--forbid-only`.
 
 The `coverage-command/v1/contract` export checks a standalone adapter with `checkAdapter(root)`. Run `checkArchitecture(...roots)` across checkouts to compare normalized control flow in addition to the Git blob comparison. It scans tracked production JavaScript, TypeScript and shell scripts throughout each checkout, including helpers outside the command entry points.
+
+### Joint architecture check
+
+Call the composite action at `coverage-command/v1@<full Core SHA>` on unprivileged pull request events with no token permissions. The `candidates` input has three lines, each consisting of a public owner/repository and a full commit, a pull request head ref or a branch ref. Pin the companion pull request heads during migration and change those inputs to the maintained branches after adoption. The event head overrides the triggering repository's input.
+
+The action fetches all three revisions without credentials and logs the four exact commits before comparing the packaged tools and tracked adapter scripts pairwise. It never installs dependencies or executes code from those checkouts. Missing checkouts, missing commands or unexpected revisions fail the job. For local checks pass the three repositories to `node coverage-command/v1/contract.cjs`. Negative fixtures cover partial copies, renamed symbols and generated wrappers. Review semantic overlap separately.

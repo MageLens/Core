@@ -30,9 +30,17 @@ function windows(source) {
     return result;
 }
 
-function productionScript(file) {
-    if (/(?:^|\/)(?:node_modules|tests?|__tests__)(?:\/|$)|\.(?:test|spec)\./.test(file)) return false;
-    return /\.(?:[cm]?[jt]sx?|sh|bash)$/.test(file) || !path.extname(file);
+function productionScript(file, source) {
+    if (/(?:^|\/)(?:tests?|__tests__)(?:\/|$)|\.(?:test|spec)\./.test(file) || source.includes('\0')) return false;
+    return /(?:\.(?:[cm]?[jt]sx?|php|phtml|sh|bash|py)|(?:^|\/)Dockerfile)$/.test(file)
+        || /^#!|^\s*(?:function\s+|\w+\s*\(\s*\)\s*\{)|\b(?:function\s*\w*\([^)]*\)\s*\{|require\(|module\.exports|RUN\s+)|=>\s*\{/m.test(source);
+}
+
+const core = path.resolve(__dirname, '../..');
+function coreSources() {
+    const directories = new Set(require('../../package.json').files.map(entry => entry.split('/')[0]));
+    return [...directories].flatMap(directory => fs.readdirSync(path.join(core, directory), {recursive: true})
+        .filter(file => !/(^|\/)node_modules\//.test(file)).map(file => path.join(directory, file)));
 }
 
 function checkArchitecture(...roots) {
@@ -42,9 +50,9 @@ function checkArchitecture(...roots) {
         const current = new Map();
         for (const file of files) {
             const absolute = path.join(root, file);
-            if (!file || !productionScript(file) || !fs.lstatSync(absolute).isFile()) continue;
+            if (!file || !fs.lstatSync(absolute).isFile()) continue;
             const source = fs.readFileSync(absolute, 'utf8');
-            if (!path.extname(file) && !file.startsWith('bin/') && !/^#!|^\s*(?:function\s+|\w+\s*\(\s*\)\s*\{)/m.test(source)) continue;
+            if (!productionScript(file, source)) continue;
             const body = source.replace(/^\s*(?:\/\*[^]*?\*\/|\/\/[^\n]*|#[^\n]*)/gm, '').trim();
             // Identical calls are the intended replacement for identical implementations.
             const delegates = /^require\(['"]@magelens\/core\/[^'"]+['"]\)\.\w+\(\);?$/.test(body) ||
@@ -52,38 +60,38 @@ function checkArchitecture(...roots) {
             if (!delegates && body && exact.has(body) && exact.get(body).root !== root)
                 throw new Error('Duplicate implementation in ' + absolute + ' and ' + exact.get(body).absolute);
             if (body) exact.set(body, {root, absolute});
-            if (root !== __dirname) {
+            if (root !== core) {
                 if (/\.collectFilesForProject\s*\(|\bcypress\.run\s*\(|\b(?:warmupPlaywright|cypressResults|playwrightResults|playwrightBrowser)\s*\(/.test(source))
                     throw new Error('Local runner implementation in ' + file);
-                if (['bin/run-coverage', 'bin/install', 'install.sh'].includes(file) &&
-                    !(file === 'install.sh' && files.includes('bin/install'))) {
+                if (['bin/run-coverage', 'bin/install', 'install.sh'].includes(file.replace(/^compose\//, '')) &&
+                    !(file === 'install.sh' && files.includes('compose/install.sh')) &&
+                    !(file.endsWith('install.sh') && files.includes(path.join(path.dirname(file), 'bin/install')))) {
                     assert.match(source, /core_(?:coverage|installation)_command\b/, file);
                     assert.doesNotMatch(source, /\b(?:for\s+\w+\s+in\s+"\$@"|while\s+.*\$#)/, file);
                 }
             }
-            // Limit cross-adapter exceptions to the flat dependency mapping
-            // and SVG layout itself. Still compare every window against Core.
-            const region = file === 'bin/dependencies' ? source.match(/load_dependencies\(\)\s*\{[^]*?case "\$key" in\s+\w+/)
-                : file === 'bin/badges.cjs' ? source.match(/function renderBadge\([^]*?\n\}\s*function \w+\([^)]*\)\s*\{\s*if\s*\(/)
-                : null;
-            const separate = windows(region?.[0] ?? '');
             for (const key of windows(source)) {
                 const previous = owners.get(key);
-                const exception = separate.has(key) && root !== __dirname;
-                if (previous && !(exception && previous.exception && previous.file === file))
-                    throw new Error('Shared control flow in ' + absolute + ' and ' + previous.absolute);
-                if (!current.has(key) || !exception) current.set(key, {file, absolute, exception});
+                if (previous) throw new Error('Shared control flow in ' + absolute + ' and ' + previous.absolute);
+                current.set(key, {absolute});
             }
         }
         for (const [key, owner] of current) owners.set(key, owner);
     }
-    const sources = ['.', '../../browser-suite/v1'].flatMap(directory =>
-        fs.readdirSync(path.join(__dirname, directory), {recursive: true}).map(file => path.join(directory, file)));
-    scan(__dirname, sources);
+    scan(core, coreSources());
     for (const root of roots) {
         const files = execFileSync('git', ['ls-files', '-z'], {cwd: root, encoding: 'utf8'}).split('\0');
         scan(root, files);
     }
+}
+
+// Isolate archive failure tests without allowing network access to the first stage.
+function seedLoader(cache) {
+    const loader = fs.readFileSync(path.join(core, 'dependency-config/v1/index.sh'));
+    const digest = require('node:crypto').createHash('sha512').update(loader).digest('hex');
+    const directory = path.join(cache, 'magelens/bootstrap');
+    fs.mkdirSync(directory, {recursive: true});
+    fs.writeFileSync(path.join(directory, digest), loader);
 }
 
 // Exercise a disposable exported checkout with no installation or daemon.
@@ -107,6 +115,27 @@ function checkAdapter(root) {
             }
             assert.equal(fs.existsSync(path.join(cwd, 'invoked')), false);
         }
+        // A successful HTTP response alone must never authorize shell execution.
+        for (const command of ['curl', 'wget']) fs.writeFileSync(path.join(cwd, command), '#!/bin/sh\necho "touch executed"\n');
+        const offline = {...env, HOME: cwd, XDG_CACHE_HOME: cwd};
+        function refused() {
+            const result = spawnSync('bash', ['bin/run-coverage', '--start'], {cwd, encoding: 'utf8', env: offline});
+            assert.notEqual(result.status, 0);
+            for (const file of ['executed', 'invoked', '.runtime']) assert.equal(fs.existsSync(path.join(cwd, file)), false);
+        }
+        refused();
+        seedLoader(cwd);
+        for (const command of ['curl', 'wget']) fs.writeFileSync(path.join(cwd, command), '#!/bin/sh\nexit 7\n');
+        refused();
+        const archives = path.join(cwd, 'magelens/core');
+        assert.deepEqual(fs.readdirSync(archives), []);
+        const lock = JSON.parse(fs.readFileSync(path.join(root, fs.existsSync(path.join(root, 'report/package-lock.json'))
+            ? 'report/package-lock.json' : 'package-lock.json')));
+        const pin = lock.packages['node_modules/@magelens/core'];
+        const digest = Buffer.from(pin.integrity.slice('sha512-'.length), 'base64').toString('hex');
+        fs.writeFileSync(path.join(archives, digest + '.tar.gz'), 'invalid');
+        refused();
+        assert.deepEqual(fs.readdirSync(archives), []);
         for (const command of ['curl', 'wget']) fs.unlinkSync(path.join(cwd, command));
         // Use the verified bootstrap for parsing, with Docker unavailable.
         for (const args of [['--invalid', '--help'], ['--demo', '--cypress', '--playwright']]) {
@@ -125,5 +154,5 @@ function checkAdapter(root) {
     } finally { fs.rmSync(cwd, {force: true, recursive: true}); }
 }
 
-module.exports = {checkAdapter, checkArchitecture, windows};
+module.exports = {seedLoader, checkAdapter, checkArchitecture, windows};
 if (require.main === module) checkArchitecture(...process.argv.slice(2));

@@ -2,12 +2,16 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const {writeResultBadges} = require('../../shared-coverage/lib/badges.cjs');
+const {checkTotals} = require('../../shared-coverage/lib/format.cjs');
 const path = require('node:path');
 const {createHash, randomUUID} = require('node:crypto');
 const {spawnSync} = require('node:child_process');
 const {parseArgs} = require('node:util');
 const loadRunner = require('node:module').createRequire(path.resolve('package.json'));
+const {verifyChrome} = require('../../browser-runner/chrome.cjs');
 const suite = require('../../browser-suite/v1/index.cjs');
 const {readConfig, checkRunner, discoverSpecs, playwrightSelection, discoverForCommand, readSelection,
     writeSelection, expectedSpecs, selectionOutcome} = require('./index.cjs');
@@ -101,25 +105,53 @@ function requireRun(results, run) {
     if (!run || results.run !== run) throw new Error('Browser test results belong to a different coverage run');
 }
 
-function preparedSelection(file, run, results) {
+function hasPreparedSelection(run) {
+    return Object.hasOwn(run, 'selectionId') || Object.hasOwn(run, 'selection');
+}
+
+function preparedSelection(file, run, results, {requireSpecs = false} = {}) {
     if (results) requireRun(results, run.id);
+    if (!hasPreparedSelection(run) || (requireSpecs && !Object.hasOwn(run, 'selection')))
+        throw new Error('Missing prepared selection');
     const selection = selectedSuite(file, run.runner);
-    if ((run.selectionId && run.selectionId !== selection.id) ||
-        (run.selection && JSON.stringify(run.selection) !== JSON.stringify(selection)) ||
-        (run.specs && JSON.stringify(run.specs) !== JSON.stringify(selection.specs))) {
+    if ((Object.hasOwn(run, 'selectionId') && run.selectionId !== selection.id) ||
+        (Object.hasOwn(run, 'selection') && JSON.stringify(run.selection) !== JSON.stringify(selection)) ||
+        ((requireSpecs || Object.hasOwn(run, 'specs')) && JSON.stringify(run.specs) !== JSON.stringify(selection.specs))) {
         throw new Error('Test inventory changed during the run');
     }
     return selection;
 }
 
-function hasPreparedSelection(run) {
-    return !!(run?.selectionId || run?.selection);
-}
-
 function recordedOutcome(file, run, results) {
     // Archived raw report inputs predate prepared selections. They cannot launch a runner.
-    const selection = hasPreparedSelection(run) ? preparedSelection(file, run, results) : readSelection(file, run.runner);
+    const bound = hasPreparedSelection(run);
+    const selection = bound ? preparedSelection(file, run, results) : readSelection(file, run.runner);
+    if (!bound && ('id' in selection || 'digest' in selection)) throw new Error('Missing prepared selection');
     return selectionOutcome(selection, results, selectionOptions(selection, run.id));
+}
+
+// A report may include failing tests. An interrupted or inconsistent suite cannot be published.
+function reportOutcome(run, runner, results, exits, {file, executionCount} = {}) {
+    const name = runner === 'cli' ? 'CLI' : runner === 'playwright' ? 'Playwright' : 'Cypress';
+    if (!run.id || results.run !== run.id || exits.run !== run.id) throw new Error('Suite results belong to another run');
+    const outcome = runner === 'cli' ? suite.testOutcome(results, {requireDetails: true})
+        : recordedOutcome(file, {...run, runner}, results);
+    const failed = outcome.failed > 0;
+    const code = exits[runner];
+    if (!Number.isInteger(code) || code < 0 || code > 255 || (code !== 0) !== failed || (outcome.status === 'failed') !== failed) {
+        throw new Error(`The ${name} suite ended with exit status ${code} and run status ${results.status ?? 'none'} but reported ${outcome.failed} failed tests`);
+    }
+    if (runner !== 'cli') {
+        const executed = executionCount();
+        if (!Number.isSafeInteger(executed) || executed <= 0 || !suite.executedTests(outcome))
+            throw new Error(`No ${name} test was executed`);
+    }
+    return outcome;
+}
+
+function checkBrowserIdentity(results, pin) {
+    assert.ok(['chrome', 'chrome-for-testing'].includes(results.browser?.name), 'Expected Chrome for Testing');
+    verifyChrome(results.browser.version, pin?.version ?? null);
 }
 
 function browserReport(run, directory) {
@@ -128,35 +160,55 @@ function browserReport(run, directory) {
     return {runner, tests: read(resultPath(runner, directory))};
 }
 
-function checkCollection(run, php, js, {commands, totals = []} = {}) {
-    const assert = require('node:assert/strict');
-    const isRecordArray = records => Array.isArray(records) &&
-        records.every(record => record && typeof record === 'object' && !Array.isArray(record));
-    assert.ok(typeof run.id === 'string' && run.id.trim(), 'Missing coverage run identity');
-    assert.equal(php.run, run.id);
-    assert.ok(isRecordArray(php.requests) && php.requests.length > 0, 'No current-run PHP requests were collected');
-    if (commands !== undefined)
-        assert.ok(isRecordArray(php.commands) && php.commands.length === commands, 'Missing or extra current-run CLI PHP coverage');
-    if (php.collection === 'manifest') {
-        const records = commands === undefined ? php.requests : [...php.requests, ...php.commands];
-        assert.ok(records.every(record => record.mode === 'hit-only'), 'Expected validated native hit-only exports');
-    }
-    for (const {covered, total} of [php, js.total.statements, ...totals]) {
-        assert.ok(Number.isFinite(covered) && Number.isFinite(total) && covered >= 0 && covered <= total, 'Invalid coverage totals');
-    }
+function isRecordArray(records) {
+    return Array.isArray(records) && records.every(record => record && typeof record === 'object' && !Array.isArray(record));
 }
 
-// Adapters decide whether a report is publishable and how each SVG is rendered.
-function writeResultBadges({runner, tests, metrics, suiteBadge, badge}, directory = 'coverage') {
-    checkRunner(runner);
-    const root = path.join(directory, 'badges');
-    const files = new Map([[runner, suiteBadge(tests, runner)]]);
-    for (const [type, metric] of Object.entries(metrics)) {
-        if (!/^[a-z][a-z0-9_-]*$/.test(type) || files.has(type)) throw new Error('Invalid badge key');
-        files.set(type, badge(type, metric.percent, metric.status));
+function commandRecords(id, records, {cli, cliResults, commandTools}) {
+    if (cli === 'unsupported') {
+        assert.ok(cliResults === undefined && (records === undefined || (Array.isArray(records) && !records.length)),
+            'Unexpected CLI evidence for an unsupported collector');
+        return [];
     }
-    fs.mkdirSync(root, {recursive: true});
-    for (const [type, svg] of files) fs.writeFileSync(path.join(root, type + '.svg'), svg);
+    assert.equal(cli, 'required', 'Expected an explicit CLI collector policy');
+    assert.equal(cliResults?.run, id, 'Missing or stale CLI results');
+    const {commands} = cliResults;
+    assert.ok(Number.isSafeInteger(commands) && commands >= 0, 'Invalid CLI command count');
+    assert.ok(isRecordArray(records) && records.length === commands, 'Missing or extra current-run CLI PHP coverage');
+    const seen = new Set();
+    const validId = value => typeof value === 'string' && /^[a-f0-9]{32}$/.test(value);
+    for (const record of records) {
+        const {commandId, tool, attempt} = record;
+        assert.ok(record.run === id && validId(commandId) && !seen.has(commandId) &&
+            (attempt == null || validId(attempt)) && !('uri' in record || 'method' in record) &&
+            typeof tool === 'string' && tool.trim() && (!commandTools || commandTools.includes(tool)),
+            'Invalid, duplicate or stale CLI PHP record');
+        seen.add(commandId);
+    }
+    return records;
+}
+
+function checkCollection(run, php, js, options = {}) {
+    assert.ok(typeof run.id === 'string' && run.id.trim(), 'Missing coverage run identity');
+    assert.equal(php.run, run.id);
+    assert.ok(isRecordArray(php.requests) && php.requests.length > 0 && php.requests.every(record =>
+        !('commandId' in record || 'tool' in record) && (!('run' in record) || record.run === run.id)),
+        'No valid current-run PHP requests were collected');
+    const commands = commandRecords(run.id, php.commands, options);
+    if (php.collection !== undefined) {
+        assert.ok(['manifest', 'full-discovery'].includes(php.collection), 'Invalid PHP collection mode');
+        const mode = php.collection === 'manifest' ? 'hit-only' : 'full';
+        assert.ok([...php.requests, ...commands].every(record => record.run === run.id && record.mode === mode),
+            `Expected validated native ${mode} exports`);
+    }
+    for (const metric of [php, js.total.statements, ...(options.totals ?? [])]) checkTotals(metric);
+}
+
+function checkReportPages(files, directory = 'coverage') {
+    for (const file of files) {
+        const html = fs.readFileSync(path.join(directory, file), 'utf8');
+        assert.ok(/<html/i.test(html), 'Missing HTML entry point: ' + file);
+    }
 }
 
 function checkResults(selection, results, run, policy, directory) {
@@ -196,8 +248,7 @@ function playwright(file, selection, {env, native, directory = 'coverage', args 
 
 async function executeSuite(runner, file, options = {}) {
     const {native, directory = 'coverage', policy, cypress = {}, run} = options;
-    if (!native && !hasPreparedSelection(run)) throw new Error('Missing prepared selection');
-    const selection = native ? selectedSuite(file, runner) : preparedSelection(file, {...run, runner});
+    const selection = native ? selectedSuite(file, runner) : preparedSelection(file, {...run, runner}, undefined, policy);
     const id = native ? selection.id : run.id;
     if (!id || (run?.runner && run.runner !== runner))
         throw new Error('Unexpected browser run');
@@ -255,4 +306,4 @@ function runBrowser(runner, options) {
 }
 
 module.exports = {nativeSelection, selectedSuite, discoverSuite, executeSuite, runBrowser, reporter, selectionOptions,
-    checkResults, checkCollection, browserReport, writeResultBadges, preparedSelection, recordedOutcome, cypressExcludes};
+    checkResults, checkCollection, checkReportPages, checkBrowserIdentity, reportOutcome, browserReport, writeResultBadges, preparedSelection, recordedOutcome, cypressExcludes};

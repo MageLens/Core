@@ -62,3 +62,16 @@ test('one verified archive handles concurrent-safe caching, offline reuse and co
     assert.notEqual(run(select.replace(digest,'a')).status,0);
     assert.notEqual(run(select.replace('""','main')).status,0);
 });
+
+test('npm and shell select identical immutable tag and candidate archives', () => {
+    const {npmPins} = require('../v1/npm.cjs');
+    const env = {CORE_VERSION:'1.2.3', CORE_SHA512:'df'.repeat(64)};
+    const pins = npmPins(env, {tool:'2.0.1'});
+    assert.ok(pins.url.endsWith('/refs/tags/v1.2.3'));
+    assert.equal(pins.integrity,'sha512-' + Buffer.alloc(64,223).toString('base64'));
+    assert.ok(npmPins({...env,CORE_REVISION:'f'.repeat(40)},{}).url.endsWith('/' + 'f'.repeat(40)));
+    for (const bad of [{CORE_VERSION:'latest'},{CORE_SHA512:'0'},{CORE_REVISION:'main'}]) {
+        assert.throws(() => npmPins({...env,...bad},{}));
+    }
+    assert.throws(() => npmPins(env,{tool:'*'}),/invalid configured version/);
+});

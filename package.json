@@ -51,6 +51,7 @@
     "./coverage-command/v1/contract": "./coverage-command/v1/contract.cjs",
     "./coverage-command/v1": "./coverage-command/v1/index.cjs",
     "./coverage-command/v1/command.sh": "./coverage-command/v1/command.sh",
+    "./dependency-config/v1/npm": "./dependency-config/v1/npm.cjs",
     "./dependency-config/v1": "./dependency-config/v1/index.sh",
     "./environment-adapter/v1": "./environment-adapter/v1/index.cjs",
     "./environment-adapter/v1/markshust.sh": "./environment-adapter/v1/markshust.sh",
