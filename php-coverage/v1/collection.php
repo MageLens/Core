@@ -16,6 +16,11 @@ function validId(mixed $id): bool
     return is_string($id) && preg_match('/^[a-f0-9]{32}$/D', $id) === 1;
 }
 
+function requestToken(): mixed
+{
+    return $_SERVER['HTTP_X_APPLICATION_COVERAGE'] ?? $_COOKIE['application_coverage'] ?? null;
+}
+
 final class Collection
 {
     public function __construct(
@@ -36,6 +41,15 @@ final class Collection
         } while (hrtime(true) < $deadline);
         fclose($lock);
         throw new RuntimeException('Timed out waiting for active coverage requests to finish');
+    }
+
+    public function command(string $action): void
+    {
+        match ($action) {
+            'start' => $this->start(),
+            'stop' => $this->stop(),
+            default => throw new RuntimeException('Usage: collection.php start|stop'),
+        };
     }
 
     public function start(): void
@@ -63,6 +77,49 @@ final class Collection
         if ($active !== false && hash_equals($active, $token)) return $lock;
         fclose($lock);
         return null;
+    }
+
+    /**
+     * Start adapter instrumentation only after acquiring the active run. Its
+     * shutdown callback returns metadata and may write additional sidecars.
+     */
+    public function collect(mixed $token, callable $start, ?string $commandId = null): void
+    {
+        if ($commandId !== null && !validId($commandId)) throw new RuntimeException('Invalid CLI record identifier');
+        $lock = $this->acquire($token);
+        if ($lock === null) return;
+        $id = $commandId ?? bin2hex(random_bytes(16));
+        $record = "$this->directory/raw/php/$token/$id";
+        try {
+            if (!function_exists('pcov\\export')) throw new RuntimeException('VitaliyBoyko PCOV native export is unavailable');
+            $state = json_decode(file_get_contents("$this->directory/collector.json"), true, flags: JSON_THROW_ON_ERROR);
+            $finish = $start($token, $id);
+            $initialPid = getmypid();
+            \pcov\start();
+        } catch (\Throwable $error) {
+            file_put_contents($record . '.error', $error->getMessage());
+            fclose($lock);
+            return;
+        }
+        // Keep the shared lock until the worker has finished every write.
+        register_shutdown_function(static function () use ($lock, $token, $commandId, $initialPid, $record, $state, $finish): void {
+            if ($commandId !== null && getmypid() !== $initialPid) $record .= '.' . getmypid();
+            try {
+                \pcov\stop();
+                $metadata = $finish($record);
+                $origin = $commandId === null ? [
+                    'uri' => $_SERVER['REQUEST_URI'],
+                    'method' => $_SERVER['REQUEST_METHOD'],
+                    'status' => http_response_code(),
+                ] : ['commandId' => $commandId];
+                exportRecord($record, $token, $state, $origin + $metadata);
+            } catch (\Throwable $error) {
+                file_put_contents($record . '.error', $error->getMessage());
+                error_log('Application coverage: ' . $error->getMessage());
+            } finally {
+                fclose($lock);
+            }
+        });
     }
 
     public function stop(): void

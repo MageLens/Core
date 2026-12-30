@@ -364,3 +364,27 @@ test('legacy projection parsing rejects ambiguous and redirected records', t => 
     fs.symlinkSync('legacy', path.join(f.cwd, 'link'));
     assert.equal(f.run('core_read_projection link runner').status, 1);
 });
+
+test('a runner-only projection can be rebuilt with an explicit installer selection', t => {
+    const f = workspace(t);
+    f.save();
+    const read = 'core_read_environment profile "" BROWSER runner\n';
+    const install = 'CORE_CHECK_STATE=install\n' + read + 'core_install_options "$@"\n' +
+        'core_select_installation profile "$CORE_LEGACY_RUNNER" "" keep\n' +
+        'core_project_runner runner';
+    for (const data of ['', ' \t \n', 'playwright\ncypress\n', 'cy\0press\n']) {
+        f.write('runner', data);
+        assert.equal(f.run(read).status, 1);
+        assert.equal(f.run(install).status, 1);
+        assert.equal(f.read('runner'), data);
+        assert.equal(f.run(install, ['--playwright']).status, 0);
+        assert.equal(f.read('runner'), 'playwright\n');
+    }
+});
+
+test('installation cannot interpret an incomplete multi-field legacy record as a new environment', t => {
+    const f = workspace(t);
+    const read = 'CORE_REQUIRE_LEGACY_RUNNER=1 core_read_environment profile "" BROWSER';
+    assert.equal(f.run(read).status, 1);
+    assert.equal(f.run('CORE_CHECK_STATE=install\n' + read + '\ncore_install_options --playwright').status, 1);
+});

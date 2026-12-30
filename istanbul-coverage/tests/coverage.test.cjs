@@ -307,3 +307,33 @@ test('ignoring the if arm can leave only an implicit else', () => {
     file.b[0] = [0];
     assert.equal(mergeCoverage(input).libraries.getCoverageSummary().branches.total, 1);
 });
+
+test('browser reporting binds both prepared files, retains inputs on request and renders each group', t => {
+    const {reportBrowser} = require('@magelens/core/istanbul-coverage/v1');
+    const previous = process.cwd();
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'evidence '));
+    process.chdir(cwd);
+    t.after(() => { process.chdir(previous); fs.rmSync(cwd, {force:true, recursive:true}); });
+    for (const dir of ['.runtime', 'coverage', '.nyc_output']) fs.mkdirSync(dir);
+    const {baseline, scope, inputs} = fixture();
+    const write = (file, data) => {
+        const bytes = JSON.stringify(data);
+        fs.writeFileSync(file, bytes);
+        return require('node:crypto').createHash('sha256').update(bytes).digest('hex');
+    };
+    const run = {id: 'current', runner: 'cypress', javascriptScopeHash: write('coverage/javascript-scope.json',scope),
+        javascriptBaselineHash: write('.runtime/js-baseline.json',baseline)};
+    write('.nyc_output/out.json',inputs[0]);
+    const pages = [];
+    const publish = () => reportBrowser(run, {sourceRoot, aggregate:false, createContext: ({dir}) => dir,
+        reports: {create: name => ({execute: dir => pages.push([dir,name])})}});
+    assert.equal(publish().all.statements.total, 2);
+    assert.deepEqual(pages.filter(([,name]) => name === 'text-summary'), [['coverage/js','text-summary']]);
+    assert.deepEqual(JSON.parse(fs.readFileSync('.nyc_output/out.json')),inputs[0]);
+    assert.equal(JSON.parse(fs.readFileSync('coverage/javascript-summary.json')).run,run.id);
+    fs.appendFileSync('.runtime/js-baseline.json',' ');
+    assert.throws(publish,/JavaScript baseline changed/);
+    fs.unlinkSync('.runtime/js-baseline.json');
+    fs.symlinkSync('../coverage/javascript-scope.json','.runtime/js-baseline.json');
+    assert.throws(publish,/regular JavaScript baseline/);
+});

@@ -144,14 +144,18 @@ function rejectFallback(string $manifest): never
     throw new RuntimeException('Native full fallback detected. Rerun coverage to rebuild the manifest.');
 }
 
-function mergeManifest(string $manifest, string $deploymentId, array $scope, array $paths): array
+function verifyManifest(string $manifest, string $deploymentId, array $scope): void
 {
     $base = pcov_record_load($manifest);
     if ($base['record_type'] !== PCOV_RECORD_MANIFEST || $base['environment_id'] !== $deploymentId ||
         $base['fingerprints'] !== $scope) {
         throw new RuntimeException('PCOV manifest does not match the deployment and source inventory');
     }
-    unset($base);
+}
+
+function mergeManifest(string $manifest, string $deploymentId, array $scope, array $paths): array
+{
+    verifyManifest($manifest, $deploymentId, $scope);
     $result = pcov_manifest_merge($manifest, array_values($paths));
     if (!$result['coverage_complete']) rejectFallback($manifest);
     return $result['coverage'];

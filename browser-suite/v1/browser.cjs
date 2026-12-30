@@ -99,4 +99,44 @@ function installCypressWarmup({initialize, inspect, checkReady, onReady, require
     });
 }
 
-module.exports = {disablePageTransitions, pendingModules, installCypressWarmup, registerCypressWarmup, visitWarmupPages};
+function coverageCookies(baseURL, run, attempt, policy) {
+    const scope = {domain: new URL(baseURL).hostname, path: '/', httpOnly: true, ...policy};
+    const cookies = [{name: 'application_coverage', value: run, ...scope}];
+    if (attempt) cookies.push({name: 'application_coverage_attempt', value: attempt, ...scope});
+    return cookies;
+}
+
+function setCoverageCookies(attempt) {
+    const run = Cypress.expose('coverageRun');
+    expect(run, 'current PHP collection token').to.match(/^[a-f0-9]{32}$/);
+    // Avoid intercepting multipart bodies: header mutation can corrupt binary uploads.
+    let result;
+    for (const {name, value, ...options} of coverageCookies(Cypress.config('baseUrl'), run, attempt, {sameSite: 'lax'})) {
+        result = cy.setCookie(name, value, options);
+    }
+    return result;
+}
+
+// Keep maps by identity. Scripts can execute after load and page libraries can
+// replace Array#toJSON. Clone into the runner's realm before serializing.
+function installCypressCoverage({attempt, onSnapshot} = {}) {
+    let pages = new Set();
+    before(() => cy.task('resetCoverage', {isInteractive: Cypress.config('isInteractive')}, {log: false}));
+    beforeEach(() => { pages = new Set(); });
+    Cypress.on('window:before:load', win => {
+        win.__coverage__ = {};
+        pages.add(win.__coverage__);
+    });
+    afterEach(() => {
+        const id = attempt?.();
+        for (const coverage of pages) {
+            if (!Object.keys(coverage).length) continue;
+            const snapshot = structuredClone(coverage);
+            cy.task('combineCoverage', JSON.stringify(snapshot), {log: false});
+            if (id) onSnapshot?.(id, snapshot);
+        }
+    });
+    after(() => cy.task('coverageReport', null, {log: false, timeout: 180000}));
+}
+
+module.exports = {coverageCookies, installCypressCoverage, setCoverageCookies, disablePageTransitions, pendingModules, installCypressWarmup, registerCypressWarmup, visitWarmupPages};

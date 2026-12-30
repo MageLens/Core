@@ -4,7 +4,8 @@
 
 const fs = require('node:fs');
 const {randomUUID} = require('node:crypto');
-const {disablePageTransitions} = require('./browser.cjs');
+const {coverageCookies, disablePageTransitions} = require('./browser.cjs');
+const {installCoveragePublisher, recordCoverageSnapshot} = require('./snapshots.cjs');
 
 async function observeApplicationErrors(context, use, expect, onFirst) {
     const errors = [];
@@ -30,27 +31,25 @@ async function observeApplicationErrors(context, use, expect, onFirst) {
     }
 }
 
-// Install before navigation. Keep the adapter's packet format and attempt evidence
-// separate from page lifetime, cookie scope, transfer and counter merging.
+// Install before navigation and keep attempt-specific evidence in adapter hooks.
 async function withPlaywrightCoverage(context, baseURL, use, {
-    attempt, initialize, publisher, receive, beforeMerge, output, onCollected, onError
-}) {
+    attempt, initialize, publisher, publisherOptions, receive, beforeMerge, output, onCollected, onError
+} = {}) {
     const run = JSON.parse(fs.readFileSync('coverage/run.json', 'utf8'));
     if (!run.id) throw new Error('Missing coverage run identity');
     await context.addInitScript(disablePageTransitions);
     await initialize?.(run);
-    const cookie = {domain: new URL(baseURL).hostname, path: '/', sameSite: 'Lax', httpOnly: true, secure: true};
-    const cookies = [{name: 'application_coverage', value: run.id, ...cookie}];
-    if (attempt) cookies.push({name: 'application_coverage_attempt', value: attempt, ...cookie});
-    await context.addCookies(cookies);
+    await context.addCookies(coverageCookies(baseURL, run.id, attempt, {sameSite: 'Lax', secure: true}));
 
     const snapshots = new Map();
     const binding = '__coverageJS' + randomUUID().replaceAll('-', '');
     await context.exposeBinding(binding, (_source, payload) => {
         if (receive) return receive(snapshots, payload);
+        if (publisherOptions?.incremental) return recordCoverageSnapshot(snapshots, payload);
         snapshots.set(payload.id, payload);
     });
-    await context.addInitScript(publisher, binding);
+    if (publisher) await context.addInitScript(publisher, binding);
+    else await context.addInitScript(installCoveragePublisher, {...publisherOptions, binding});
 
     let flushFailed = false;
     const flush = async page => {
@@ -96,7 +95,7 @@ async function withPlaywrightCoverage(context, baseURL, use, {
 }
 
 module.exports = playwrightBrowser => ({
-    observeApplicationErrors, withPlaywrightCoverage,
+    observeApplicationErrors, withPlaywrightCoverage, installCoveragePublisher, recordCoverageSnapshot,
     browserIdentityFixture: type => [async ({browser}, use, testInfo) => {
         testInfo.annotations.push({type, description: JSON.stringify(await playwrightBrowser(browser))});
         await use();

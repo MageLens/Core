@@ -50,6 +50,29 @@ function checkPartialCoverage(array $scope, array $records, array $hashes, strin
 $root = '/tmp/coverage';
 mkdir($root);
 $collection = new Php\Collection($root, $root);
+rejects(fn() => $collection->command('restart'), 'Usage: collection.php start|stop');
+$hooks = "$root/hook fixtures";
+mkdir($hooks);
+file_put_contents("$hooks/work.php", <<<'PHP'
+<?php
+if ($argv[1] === 'prepare') echo '{"count":3}';
+else file_put_contents(__DIR__ . '/called', $argv[1]);
+PHP);
+file_put_contents("$hooks/fail.php", "<?php exit(1);");
+$fixtures = static fn() => ['entry' => 'work.php', 'optional' => 'missing.php'];
+ob_start();
+Php\runFixtureHooks('prepare', $fixtures, $hooks, optional: true);
+check(json_decode(ob_get_clean(), true) === ['entry' => ['count' => 3]], 'Incorrect keyed fixture payload');
+rejects(fn() => Php\runFixtureHooks('start', $fixtures, $hooks), 'Expected before');
+rejects(fn() => Php\runFixtureHooks('before', $fixtures, $hooks), 'Missing or symlinked');
+symlink("$hooks/work.php", "$hooks/link.php");
+rejects(fn() => Php\runFixtureHooks('cleanup', fn() => ['link.php'], $hooks), 'Missing or symlinked');
+$failed = static fn() => ['fail.php', 'work.php'];
+rejects(fn() => Php\runFixtureHooks('cleanup', $failed, $hooks), 'hook failed');
+check(file_get_contents("$hooks/called") === 'before', 'Cleanup did not stop on failure');
+rejects(fn() => Php\runFixtureHooks('cleanup', $failed, $hooks, continueCleanup: true), 'cleanup failed');
+check(file_get_contents("$hooks/called") === 'cleanup', 'Cleanup did not continue after a failure');
+
 $run = str_repeat('a', 32);
 $attempt = str_repeat('b', 32);
 check($collection->acquire($run) === null, 'Warm-up accepted before start');
@@ -117,6 +140,31 @@ $mixed = "$runtime/mixed.phtml";
 $scope = pcov_manifest_source_inventory([$mixed, "$runtime/unused.php"]);
 $deployment = str_repeat('e', 64);
 $state = ['identity' => ['id' => $deployment], 'scope' => $scope, 'manifest' => null];
+// Lifecycle callbacks surround real native collection, including shutdown writes.
+$session = "$root/session";
+mkdir("$session/raw/php/$run", recursive: true);
+file_put_contents("$session/collector.json", json_encode($state));
+file_put_contents("$session/run.json", json_encode(['id' => $run]));
+$active = new Php\Collection($session, $session);
+$active->command('start');
+$active->collect($attempt, static function (): never { throw new RuntimeException('Unexpected collection'); });
+$child = proc_open([PHP_BINARY, '-d', 'pcov.directory=/tmp', '-d', 'pcov.exclude=', '-r', <<<'CODE'
+require $argv[1];
+$_SERVER['HTTP_X_APPLICATION_COVERAGE'] = $argv[3];
+$collection = new MageLens\Core\PhpCoverage\V1\Collection($argv[2], $argv[2]);
+$collection->collect(MageLens\Core\PhpCoverage\V1\requestToken(), static function (string $token, string $id): callable {
+    return static fn(string $record) => ['tool' => 'console', 'observed' => basename($record) === $id];
+}, $argv[4]);
+$flag = true;
+ob_start();
+include $argv[5];
+ob_end_clean();
+CODE, __DIR__ . '/../v1/index.php', $session, $run, $attempt, $mixed], [], $pipes);
+check(proc_close($child) === 0, 'Command shutdown failed');
+$active->stop();
+$meta = Php\readMetadata("$session/raw/php/$run/$attempt.json", $run);
+check($meta['observed'] && $meta['commandId'] === $attempt && $meta['tool'] === 'console', 'Missing command evidence');
+check(is_file("$session/raw/php/$run/$attempt.pcov"), 'Missing shutdown export');
 $read = static fn() => Php\mergeRecords($raw, $run, $state, $deployment);
 rejects($read, 'Missing or failed');
 $execute = static function (bool $flag) use ($mixed): void {
@@ -168,6 +216,55 @@ check($owners(3) === [$attempt] && $owners(5) === ['unattributed'], 'Mixed test 
 check($owners(9) === [$attempt, 'unattributed'], 'Lost a shared line');
 check(!isset($result['byAttempt'][$attempt][$mixed][5]) && !isset($result['byAttempt']['unattributed'][$mixed][3]),
     'Attempt maps should contain only their own hits');
+
+// Exercise both adapter policies with the real PCOV exports.
+$directory = "$root/report";
+mkdir($directory);
+mkdir("$directory/raw/php/$run", recursive: true);
+mkdir("$directory/raw/attempts");
+mkdir("$directory/php");
+touch("$directory/raw/attempts/one.json");
+file_put_contents("$directory/run.json", json_encode(['id' => $run, 'runner' => 'playwright', 'sources' => $hashes]));
+$records = "$directory/raw/php/$run";
+foreach (glob("$raw/*") as $file) copy($file, $records . '/' . basename($file));
+check(Php\applicationFiles($original) === ["$original/mixed.phtml", "$original/unused.php"], 'Unstable file inventory');
+$collectionCommand = new Php\Collection($directory, $directory);
+$prepare = static fn(array $inputs) => Php\prepareManifest($inputs, $directory, $directory);
+$reportRun = static fn(array $inputs, bool $commands) => Php\reportCoverage(
+    static fn() => $inputs, $commands, html: $commands, attribution: $commands,
+    directory: $directory, stateDirectory: $directory, sourceRoot: $original, runtimeRoot: $runtime);
+$prepare($state);
+$collectionCommand->command('start');
+check(is_file("$directory/.active-run"), 'Collection CLI did not start');
+$collectionCommand->command('stop');
+$reportRun($state, false);
+$summary = static fn() => json_decode(file_get_contents("$directory/php/coverage-summary.json"), true);
+check(count($summary()['requests']) === 2 && !isset($summary()['commands']) && $summary()['total'] === 5,
+    'HTTP report omitted a request or lost the zero-hit inventory');
+check(!file_exists("$directory/$deployment.current"), 'Partial discovery published an immutable manifest');
+$complete = ['scope' => [$mixed => $scope[$mixed]]] + $state;
+$prepare($complete);
+$command = str_repeat('c', 32);
+$meta = ['commandId' => $command, 'tool' => 'console'] + json_decode(file_get_contents("$records/first.json"), true);
+file_put_contents("$records/$command.json", json_encode($meta));
+copy("$raw/first.pcov", "$records/$command.pcov");
+rejects(fn() => $reportRun($complete, false), 'CLI record');
+$reportRun($complete, true);
+check(count($summary()['requests']) === 2 && $summary()['commands'][0]['commandId'] === $command,
+    'Current CLI evidence was not reported separately');
+foreach (['clover.xml', 'merged-lines.json', 'line-coverage.json', 'index.html', 'attribution.json'] as $name) {
+    check(is_file("$directory/php/$name"), "Missing report $name");
+}
+check(str_contains(file_get_contents("$directory/php/index.html"), '../index.html#by-language'), 'Lost report link');
+check(is_file("$directory/$deployment.current"), 'Complete discovery failed to publish a manifest');
+$prepare($complete);
+$collector = static fn() => json_decode(file_get_contents("$directory/collector.json"), true);
+check($collector()['manifest'] === "$directory/$deployment.pcov", 'Complete discovery did not reuse native manifest');
+rejects(fn() => $prepare($state), 'manifest does not match');
+touch("$directory/$deployment.pcov.invalid");
+$prepare($complete);
+check($collector()['manifest'] === null && $collector()['manifestTarget'] !== "$directory/$deployment.pcov",
+    'Invalidated generation was reused');
 
 $metadata = json_decode(file_get_contents("$raw/first.json"), true);
 foreach (['run' => $attempt, 'pcov' => '0.0', 'attempt' => 'bad', 'phpCoverageVersion' => 2] as $key => $value) {

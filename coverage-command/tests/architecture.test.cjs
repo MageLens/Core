@@ -85,3 +85,14 @@ test('joint checks require three readable candidates, resolve the event SHA and 
         return sha;
     }), /Shared control flow/);
 });
+
+test('partial copies of other Core modules fail through renames and inline comments', t => {
+    const source = fs.readFileSync(path.resolve(__dirname, '../../dependency-config/v1/index.sh'), 'utf8');
+    const fragment = source.slice(source.indexOf('core_read_dependencies()'),source.indexOf('core_select_package()'))
+        .replaceAll('line','new_name').replaceAll('\n', '   # reformatted\n');
+    assert.throws(() => checkArchitecture(adapter(t, 'generated/nested.bin', fragment)), /Shared control flow/);
+});
+test('pure imports and direct delegation contain no local implementation', t => {
+    const body = "<?php\ndeclare(strict_types=1);\nrequire '/opt/tool.php';";
+    checkArchitecture(adapter(t,'run.php',body),adapter(t,'bin/launch.php',body));
+});

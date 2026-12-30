@@ -242,4 +242,46 @@ function mergeCoverage({runId, scope, sourceRoot, ...options}) {
     return maps;
 }
 
-module.exports = {createScope, browserInputs, mergeCounters, mergeCoverage};
+function artifactBytes(file, label) {
+    const stat = fs.lstatSync(file, {throwIfNoEntry: false});
+    if (!stat) return;
+    if (!stat.isFile()) throw new Error(`Expected a regular ${label} file`);
+    return fs.readFileSync(file);
+}
+
+function preparedJson(file, expected, label) {
+    const bytes = artifactBytes(file, label);
+    if (!bytes || require('node:crypto').createHash('sha256').update(bytes).digest('hex') !== expected) throw new Error(`${label} changed during collection`);
+    return JSON.parse(bytes);
+}
+
+// Consumers supply the installed Istanbul backends, exclusion rules and
+// optional presentation hook. Preserve raw counters when replay is required.
+function reportBrowser(run, {createContext, reports, sourceRoot = 'src', snapshots, exclusions, adjust,
+    aggregate = true, html = false, render, unsupported = false}) {
+    const scope = preparedJson('coverage/javascript-scope.json', run.javascriptScopeHash, 'JavaScript scope');
+    const maps = mergeCoverage({
+        runId: run.id, scope, sourceRoot, adjust, isExcluded: exclusions?.(scope),
+        baseline: preparedJson('.runtime/js-baseline.json', run.javascriptBaselineHash, 'JavaScript baseline'),
+        inputs: browserInputs(run.runner || 'cypress', {snapshots})
+    });
+    if (aggregate) {
+        fs.mkdirSync('.nyc_output', {recursive: true});
+        fs.writeFileSync('.nyc_output/out.json', JSON.stringify(maps.all));
+    }
+    const groups = {};
+    for (const [group, coverageMap] of Object.entries(maps)) {
+        const dir = group === 'all' ? 'coverage/js' : `coverage/js-${group}`;
+        const context = createContext({dir, coverageMap, sourceFinder: file => fs.readFileSync(file, 'utf8')});
+        const reporters = ['json', 'json-summary', ...(group === 'all' ? ['text-summary'] : [])];
+        if (html) reporters.unshift('html');
+        for (const reporter of reporters) reports.create(reporter).execute(context);
+        groups[group] = coverageMap.getCoverageSummary().toJSON();
+        render?.(dir, coverageMap, groups[group], group);
+    }
+    fs.writeFileSync('coverage/javascript-summary.json', JSON.stringify({run: run.id, metric: 'statements', groups,
+        excluded: scope.excluded, ...(unsupported ? {unsupported: scope.unsupported || []} : {})}, null, 2));
+    return groups;
+}
+
+module.exports = {createScope, browserInputs, mergeCounters, mergeCoverage, artifactBytes, preparedJson, reportBrowser};

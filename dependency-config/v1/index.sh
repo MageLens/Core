@@ -63,7 +63,10 @@ core_read_dependencies() {
         done
         [[ -n $type ]] || { printf '%s: unknown dependency key %s.\n' "$file" "$key" >&2; return 1; }
         [[ "$seen" != *" $key "* ]] || { printf '%s: duplicate key %s.\n' "$file" "$key" >&2; return 1; }
-        core_validate_pin "$type" "$key" "$value" || return 1
+        core_validate_pin "$type" "$key" "$value" || {
+            printf 'Invalid dependency in %s:%s.\n' "$file" "$number" >&2
+            return 1
+        }
         seen+="$key "
         assignments+=("$key=$value")
     done < "$file"

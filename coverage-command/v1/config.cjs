@@ -62,13 +62,14 @@ function readConfig(file = 'coverage.config.json') {
     return validateConfig(fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {});
 }
 
-function vendorRoots(source, config) {
+function vendorRoots(source, config, {required = false} = {}) {
     const base = path.resolve(source);
     return (validateConfig(config).vendorRoots ?? []).filter(root => {
         let current = base;
         for (const part of root.split('/')) {
             current = path.join(current, part);
             const stat = fs.lstatSync(current, {throwIfNoEntry: false});
+            if (!stat && required) throw new Error('Missing vendor coverage root: ' + root);
             if (!stat) return false;
             if (!stat.isDirectory()) throw new Error('Symlinked or invalid vendor directory: ' + current);
         }

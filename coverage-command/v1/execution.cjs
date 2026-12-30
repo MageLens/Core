@@ -21,14 +21,14 @@ const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 const write = (file, value) => fs.writeFileSync(file, JSON.stringify(value, null, 2));
 const resultPath = (runner, directory = 'coverage') => path.join(directory, runner + '-results.json');
 const planPath = (directory = 'coverage') => path.join(directory, 'playwright-selection.json');
-const cypressExcludes = ['*.hot-update.js'];
+const runnerConfig = require('./runner-config.cjs');
 
 function nativeSelection(runner, {config = readConfig(), exclude = [], load = require} = {}) {
     if (runner === 'playwright') return playwrightSelection({config, exclude, load, snapshot: true});
     if (runner !== 'cypress') throw new Error('Unknown browser runner: ' + runner);
     const {e2e = {}} = load(configPath(runner));
     return discoverSpecs(runner, {config, patterns: e2e.specPattern ?? 'cypress/e2e/**/*.cy.{js,jsx,ts,tsx}',
-        exclude: [...exclude, ...[].concat(e2e.excludeSpecPattern ?? cypressExcludes)]});
+        exclude: [...exclude, ...[].concat(e2e.excludeSpecPattern ?? runnerConfig.cypressExcludes)]});
 }
 
 // Bind the selection to its inputs. Rechecking these files never expands a glob
@@ -278,7 +278,7 @@ async function run(runner, {argv = process.argv.slice(2), warmup, policy, env, r
         const output = 'coverage/warmup-results.json';
         if (runner === 'playwright') {
             const report = await suite.warmupPlaywright({chromium: load('@playwright/test').chromium,
-                baseURL: process.env.PLAYWRIGHT_BASE_URL || process.env.CYPRESS_BASE_URL, projectFixtures, ...warmup});
+                baseURL: runnerConfig.playwrightBaseURL(), projectFixtures, ...warmup});
             write(output, {...report, ...warmup?.evidence?.()});
             return;
         }
@@ -306,4 +306,4 @@ function runBrowser(runner, options) {
 }
 
 module.exports = {nativeSelection, selectedSuite, discoverSuite, executeSuite, runBrowser, reporter, selectionOptions,
-    checkResults, checkCollection, checkReportPages, checkBrowserIdentity, reportOutcome, browserReport, writeResultBadges, preparedSelection, recordedOutcome, cypressExcludes};
+    checkResults, checkCollection, checkReportPages, checkBrowserIdentity, reportOutcome, browserReport, writeResultBadges, preparedSelection, recordedOutcome, ...runnerConfig};

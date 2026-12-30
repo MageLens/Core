@@ -41,6 +41,7 @@ test('only existing, disjoint, physical vendor directories are included', t => {
     const {root, write} = workspace(t);
     write('vendor/org/one/src/main.js');
     const config = {vendorRoots: ['vendor/org/one/src', 'vendor/org/missing']};
+    assert.throws(() => vendorRoots(root, config, {required: true}), /Missing vendor coverage root/);
     assert.deepEqual(vendorRoots(root, config), ['vendor/org/one/src']);
     for (const roots of [['vendor/org/../other'], ['vendor/org/one', 'vendor/org/one/src'],
         ['vendor/org/one/src', 'vendor/org/one'], ['vendor/org/one', 'vendor/org/one'], ['src/org/one']]) {

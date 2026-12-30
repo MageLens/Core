@@ -12,11 +12,13 @@ const {spawnSync, execFileSync} = require('node:child_process');
 // formatting, variable renames and literal diagnostics. Keep language control
 // flow and API operations so ordinary imports and delegation are not clones.
 function windows(source) {
-    const tokens = source.replace(/\/\*[^]*?\*\//g, '').replace(/^\s*(?:#|\/\/).*$/gm, '')
-        .match(/"[^"\n]*"|'[^'\n]*'|[a-zA-Z_]\w*|&&|\|\||=>|==|!=|[^\s]/g) || [];
+    // Tokenize strings before removing comments, so quoted URLs and shell
+    // parameter expansion do not eat the following implementation.
+    const all = source.match(/"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\/\*[^]*?\*\/|\/\/[^\n]*|(?:^|[ \t])#[^\n]*|[a-zA-Z_]\w*|&&|\|\||=>|==|!=|[^\s]/gm) || [];
+    const tokens = all.filter(t => !/^(?:\/[/*]|\s*#.)/.test(t));
     const result = new Set();
-    for (let i = 0; i + 72 <= tokens.length; i++) {
-        const chunk = tokens.slice(i, i + 72);
+    for (let i = 0; i + 48 <= tokens.length; i++) {
+        const chunk = tokens.slice(i, i + 48);
         if (!chunk.some(token => /^(if|elif|case|for|while|throw|catch|switch|trap|exit|return)$/.test(token))) continue;
         const names = new Map();
         const key = chunk.map(token => {
@@ -38,9 +40,16 @@ function productionScript(file, source) {
 
 const core = path.resolve(__dirname, '../..');
 function coreSources() {
+    // Walk the tool trees without descending into live fixture directories.
+    function walk(directory) {
+        return fs.readdirSync(path.join(core, directory), {withFileTypes: true}).flatMap(entry => {
+            const file = path.join(directory, entry.name);
+            if (!entry.isDirectory()) return entry.isFile() ? [file] : [];
+            return ['tests', 'node_modules'].includes(entry.name) ? [] : walk(file);
+        });
+    }
     const directories = new Set(require('../../package.json').files.map(entry => entry.split('/')[0]));
-    return [...directories].flatMap(directory => fs.readdirSync(path.join(core, directory), {recursive: true})
-        .filter(file => !/(^|\/)node_modules\//.test(file)).map(file => path.join(directory, file)));
+    return [...directories].flatMap(walk);
 }
 
 function checkArchitecture(...roots) {
@@ -55,7 +64,8 @@ function checkArchitecture(...roots) {
             if (!productionScript(file, source)) continue;
             const body = source.replace(/^\s*(?:\/\*[^]*?\*\/|\/\/[^\n]*|#[^\n]*)/gm, '').trim();
             // Identical calls are the intended replacement for identical implementations.
-            const delegates = /^require\(['"]@magelens\/core\/[^'"]+['"]\)\.\w+\(\);?$/.test(body) ||
+            const delegates = /^<\?php\s+(?:declare\(strict_types=1\);\s+)?require(?:_once)?\s+['"][^'"]+['"];?$/.test(body) ||
+                /^require\(['"]@magelens\/core\/[^'"]+['"]\)\.\w+\(\);?$/.test(body) ||
                 /^source "\$\(dirname "\$0"\)\/common"\s+dc "\$@"$/.test(body);
             if (!delegates && body && exact.has(body) && exact.get(body).root !== root)
                 throw new Error('Duplicate implementation in ' + absolute + ' and ' + exact.get(body).absolute);
@@ -123,6 +133,10 @@ function checkAdapter(root) {
             assert.notEqual(result.status, 0);
             for (const file of ['executed', 'invoked', '.runtime']) assert.equal(fs.existsSync(path.join(cwd, file)), false);
         }
+        refused();
+        seedLoader(cwd);
+        const bootstrap = path.join(cwd, 'magelens/bootstrap');
+        fs.writeFileSync(path.join(bootstrap, fs.readdirSync(bootstrap)[0]), 'touch executed');
         refused();
         seedLoader(cwd);
         for (const command of ['curl', 'wget']) fs.writeFileSync(path.join(cwd, command), '#!/bin/sh\nexit 7\n');

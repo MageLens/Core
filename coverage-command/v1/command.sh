@@ -177,17 +177,20 @@ _core_profile_file() {
 }
 
 # Read only plain legacy data, never shell assignments or multiple records.
-core_read_projection() {
+_core_read_projection() {
     local _file=$1 _line _extra
     shift
     if ! _core_profile_file "$_file" || ! {
-        { IFS= read -r _line || [[ -n $_line ]]; } && [[ -n $_line ]] &&
+        { IFS= read -r _line || [[ -n $_line ]]; } && [[ $_line =~ [^[:space:]] ]] &&
         ! IFS= read -r _extra && [[ -z $_extra ]]
     } < "$_file"; then
-        _core_profile_error "$_file"
         return 1
     fi
     read -r "$@" <<< "$_line"
+}
+
+core_read_projection() {
+    _core_read_projection "$@" || _core_profile_error "$1"
 }
 
 core_assert_target() {
@@ -399,11 +402,16 @@ _core_check_projection() {
         _core_runner_conflict
 }
 
+_core_required_legacy_fields() {
+    [[ ${CORE_REQUIRE_LEGACY_RUNNER:-} != 1 || -n $1 ]] ||
+        _core_command_error 'Missing saved runner. Restore a verified backup of the installation settings.'
+}
+
 # Only installations predating shared profiles select a runner from the
 # compatibility projection. For current installations it is an assertion.
 core_saved_runner() {
     local legacy=${2:-} requested=${3:-}
-    if [[ ${CORE_REQUIRE_LEGACY_RUNNER:-} == 1 && -z $legacy ]]; then _core_command_error 'Missing saved runner.'; return 1; fi
+    _core_required_legacy_fields "$legacy" || return 1
     if [[ -L $1 ]]; then _core_command_error 'Invalid installation profile.'; return 1; fi
     if [[ -f $1 && -f .runtime/installed ]]; then
         core_read_profile "$1" '' "$(pwd -P)" || return 1
@@ -416,8 +424,18 @@ core_saved_runner() {
 
 # Defer installer reconciliation until command line choices are available.
 core_read_environment() {
-    if [[ ${CORE_CHECK_STATE:-} != install ]]; then
-        core_saved_runner "$1" "$2" "${!3:-}" || return 1
+    CORE_LEGACY_RUNNER=$2 CORE_PROJECTION_DAMAGED=0
+    # A runner-only file has no ownership fields. Delay repair until an
+    # explicit selection is known, but never follow a redirected record.
+    if [[ -n ${4:-} && ( -e $4 || -L $4 ) ]]; then
+        [[ -f $4 && ! -L $4 ]] || { _core_profile_error "$4"; return 1; }
+        _core_read_projection "$4" CORE_LEGACY_RUNNER || CORE_PROJECTION_DAMAGED=1
+    fi
+    if [[ ${CORE_CHECK_STATE:-} == install ]]; then
+        _core_required_legacy_fields "$CORE_LEGACY_RUNNER"
+    else
+        [[ $CORE_PROJECTION_DAMAGED == 0 ]] || { _core_runner_conflict; return 1; }
+        core_saved_runner "$1" "$CORE_LEGACY_RUNNER" "${!3:-}" || return 1
         export "$3=$CORE_RUNNER"
     fi
 }
@@ -428,6 +446,10 @@ core_select_installation() {
     local file=$1 legacy=${2:-} requested=${3:-} policy=${4:-default}
     local kind=$CORE_KIND fallback=$CORE_RUNNER saved=''
     if (( CORE_EXPLICIT_RUNNER )); then requested=$CORE_RUNNER; fi
+    if [[ -z $requested && ${CORE_PROJECTION_DAMAGED:-0} == 1 ]]; then
+        _core_runner_conflict
+        return 1
+    fi
     if [[ -e "$file" || -L "$file" ]]; then
         _core_read_identity "$file" '' "$(pwd -P)" || return 1
         if [[ "$CORE_SESSION" != managed || ( "$CORE_KIND" != "$kind" && ! ( $policy == keep && -z $CORE_EXPLICIT_KIND ) ) ]]; then
@@ -451,7 +473,7 @@ core_select_installation() {
 # Session installers can explicitly select a new target. Refuse to replace an
 # unrecognized session, or to use a runner repair to change its target.
 core_check_session_replacement() (
-    local file=$1 next_kind=$2 target=$3 explicit=${4:-1} line extra
+    local file=$1 next_kind=$2 target=$3 explicit=$4 line extra
     [[ -e "$file" || -L "$file" ]] || return 0
     if ! _core_profile_file "$file"; then
         _core_profile_error "$file"
