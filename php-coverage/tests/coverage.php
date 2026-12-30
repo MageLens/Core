@@ -336,3 +336,7 @@ rejects(fn() => Php\mergeRecords($raw, $run, $reuse, $deployment), 'Missing PHP 
 file_put_contents("$raw/first.pcov.gz", 'plain');
 rejects(fn() => Php\mergeRecords($raw, $run, $reuse, $deployment), 'Invalid gzip header');
 echo "PASS: request locks, native records, source verification, PHP lines, Clover and attribution\n";
+
+require_once __DIR__ . '/../v1/report-contract.php';
+Php\assertReportCoverage(compressed: false);
+Php\assertReportCoverage(compressed: true);

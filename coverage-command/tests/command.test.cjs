@@ -467,3 +467,26 @@ test('a failed or malformed runner read cannot identify a run for publication', 
         assert.match(result.stderr, /Cannot read the current run ID/);
     }
 });
+
+test('adapter runner fixture exercises the real discovery transport and propagates warm-up and suite failures', t => {
+    const f = workspace(t);
+    const script = `
+source "$COMPOSE"
+source "$STUB"
+dc() { echo "$*"; return 3; }
+adapter_test_selection() { return 23; }
+`;
+    const run = (command, TEST_FAILURE = '') => f.run(script + command, [], {
+        COMPOSE: require.resolve('@magelens/core/compose-project/v1'),
+        STUB: require.resolve('@magelens/core/coverage-command/v1/runner-stub.sh'), TEST_FAILURE
+    });
+    const result = run('dc_probe node check');
+    assert.equal(result.status, 3);
+    assert.match(result.stdout, /run --rm --no-deps -T runner node check/);
+    for (const program of ['run-browser', 'run-playwright']) {
+        const invoke = 'core_test_browser "node bin/' + program + '.cjs ';
+        assert.equal(run(invoke + '--warmup"').status, 0);
+        assert.equal(run(invoke + '--warmup"', 'warmup').status, 124);
+        assert.equal(run(invoke + '--selection saved"').status, 23);
+    }
+});

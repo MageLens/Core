@@ -374,3 +374,17 @@ test('application and viewer ports use one decimal range and distinctness check 
     }
     assert.throws(() => composePorts({RUNNER_VIEW_PORT: '00443'}), /different/);
 });
+
+test('terminal dispatch adapts exec for pipes without consuming command or service arguments', t => {
+    const f = workspace(t);
+    const script = 'dispatch() { printf "<%s>" "$@"; return 23; }\ncore_compose_terminal dispatch "$@"';
+    for (const [args, expected] of [
+        [['exec','runner','node','a b','--help'], '<exec><-T><runner><node><a b><--help>'],
+        [['run','runner','exec','a b'], '<run><runner><exec><a b>'],
+        [['exec','-e','NAME','app','tool'], '<exec><-T><-e><NAME><app><tool>']
+    ]) {
+        const result = f.run(script,args);
+        assert.equal(result.status, 23);
+        assert.equal(result.stdout, expected);
+    }
+});

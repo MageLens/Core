@@ -173,5 +173,28 @@ function checkAdapter(root) {
     } finally { fs.rmSync(cwd, {force: true, recursive: true}); }
 }
 
-module.exports = {seedLoader, checkAdapter, checkArchitecture, windows};
+function registerWarmupTests() {
+    const {test} = require('node:test');
+    const {warmupPaths} = require('@magelens/core/browser-suite/v1');
+    test('warm-up visits the homepage and each fixture page once, without assuming a dashboard path', () => {
+        assert.deepEqual(warmupPaths({}), ['/']);
+        assert.deepEqual(warmupPaths({First: {warmupPaths: ['/custom-admin/', '/']},
+            Second: {warmupPaths: ['/custom-admin/', '/catalog/']}, Other: {id: 1}}),
+        ['/', '/custom-admin/', '/catalog/']);
+    });
+
+    test('warm-up rejects malformed lists and paths outside the application origin', () => {
+        for (const paths of ['/admin/', [null], [42], ['https://outside.test/'], ['//outside.test/'],
+            ['/\\outside.test/'], ['/admin/\n'], ['admin/']]) {
+            assert.throws(() => warmupPaths({First: {warmupPaths: paths}}), /warmupPaths/);
+        }
+    });
+}
+
+function assertSourcePaths(exclude, {excluded, included}) {
+    for (const file of excluded) assert.equal(exclude(file), true, file);
+    for (const file of included) assert.equal(exclude(file), false, file);
+}
+
+module.exports = {assertSourcePaths, seedLoader, checkAdapter, checkArchitecture, windows, registerWarmupTests};
 if (require.main === module) checkArchitecture(...process.argv.slice(2));

@@ -76,3 +76,5 @@ The reporter also accepts plain arrays of per-test PCOV maps. These must supply 
 Run `npm run test:php` from the repository root with Docker to exercise real PCOV exports, manifest hits, source checks, Clover and per-test coverage.
 
 For adapter tests only, load `php-coverage/v1/collection-contract.php` and call `Php\assertCollectionLifecycle($directory, $stateDirectory)` with disposable writable directories. It checks concurrent request locks, background processes, reporting, repeated stops and token rotation. It returns the last closed run ID for adapter assertions. The production entry point does not load it.
+
+Load `php-coverage/v1/report-contract.php` in the reporting image to run `Php\assertReportCoverage(compressed: false)` for raw records or `compressed: true` for compressed records and attribution. Enable PCOV for the temporary directory. Adapters may supply a `metadata($run)` callback returning extra record fields and a `sidecar($record, $run)` callback writing extra evidence.

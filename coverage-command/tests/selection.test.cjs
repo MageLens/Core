@@ -240,3 +240,18 @@ test('Playwright matchers anchor root and adapter globs and honor configured rep
     assert.ok(matches('checks/one.check.js', config));
     assert.ok(!matches('playwright/e2e/cart.spec.ts', config));
 });
+
+test('source exclusions separate runner code from framework folders and unrelated names', () => {
+    const {sourceExclusion} = require('@magelens/core/coverage-command/v1/config');
+    const excluded = sourceExclusion({directories: ['Build']});
+    for (const file of ['Build/x.php', 'a/Build/x.js', 'src\\playwright\\helper.mjs', 'cypress/hooks.cts', 'f.cy.js', 'f.spec.ts'])
+        assert.ok(excluded(file), file);
+    for (const file of ['Build.php', 'src/build/x.js', 'cypress/a.php', 'demo.test.js', 'spec.js', 'f.cy.jsx', 'playwrightHelpers/a.js'])
+        assert.equal(excluded(file), false, file);
+    const tests = sourceExclusion({script: /\.[cm]?[jt]sx?$/, testSuffix: true, exclude: file => file.startsWith('tmp/')});
+    assert.ok(tests('tmp\\index.html'));
+    assert.ok(tests('a.test.jsx'));
+    assert.equal(tests('cypress/a.js', {includeSupport: true}), false);
+    assert.ok(tests('cypress/a.cy.js', {includeSupport: true}));
+    assert.ok(sourceExclusion({supportTrees: true})('playwright/data.json'));
+});

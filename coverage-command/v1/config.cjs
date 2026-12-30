@@ -87,4 +87,20 @@ function specPatterns(runner, {config = {}, defaults = []} = {}) {
     return [...new Set([roots[runner], ...defaults])];
 }
 
-module.exports = {readConfig, validateConfig, vendorRoots, specPatterns, checkPattern, checkRunner};
+// Source coverage and native spec discovery have different inventories.
+// Helpers may be inventoried for explicit exclusions without being measured.
+function sourceExclusion({directories = [], script = /\.[cm]?[jt]s$/, testSuffix = false, supportTrees = false, exclude} = {}) {
+    const ignored = new Set(directories);
+    const suffixes = testSuffix ? ['cy', 'spec', 'test'] : ['cy', 'spec'];
+    return (file, options = {}) => {
+        const name = file.replaceAll('\\', '/');
+        const parts = name.split('/');
+        const basename = parts.pop();
+        if (parts.some(part => ignored.has(part)) || exclude?.(name, options)) return true;
+        const code = script.test(basename);
+        if (!options.includeSupport && (supportTrees || code) && parts.some(part => Object.hasOwn(roots, part))) return true;
+        return code && suffixes.some(suffix => basename.slice(0, basename.lastIndexOf('.')).endsWith('.' + suffix));
+    };
+}
+
+module.exports = {sourceExclusion, readConfig, validateConfig, vendorRoots, specPatterns, checkPattern, checkRunner};

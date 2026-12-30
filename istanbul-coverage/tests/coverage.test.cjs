@@ -337,3 +337,14 @@ test('browser reporting binds both prepared files, retains inputs on request and
     fs.symlinkSync('../coverage/javascript-scope.json','.runtime/js-baseline.json');
     assert.throws(publish,/regular JavaScript baseline/);
 });
+
+test('source selection preserves configured and intrinsic exclusion priority and source-relative paths', () => {
+    const {createSourceScope} = require('@magelens/core/istanbul-coverage/v1');
+    const input = ['src/a.js', 'src\\lib\\helper.js', 'src/styles.css'];
+    const config = {exclude: [{path: 'lib/helper.js', reason: 'bundled'}]};
+    const policy = {accept: file => file.endsWith('.js'), exclude: file => file.startsWith('lib/'), reason: 'helper'};
+    const selected = createSourceScope(input, config, policy);
+    assert.deepEqual(selected.included.map(f => f.path), ['a.js']);
+    assert.equal(selected.excluded[0].reason, 'helper');
+    assert.equal(createSourceScope(input, config, {...policy, configuredFirst: true}).excluded[0].reason, 'bundled');
+});

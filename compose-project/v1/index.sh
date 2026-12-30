@@ -236,6 +236,18 @@ core_check_compose_command() {
     "$verify" "$command"
 }
 
+# Command-line helpers allow interactive terminals. In a pipeline either
+# endpoint can be redirected, so disable the Compose exec pseudo-TTY.
+core_compose_terminal() {
+    local dispatch=$1
+    shift
+    if [[ ${1:-} == exec && ( ! -t 0 || ! -t 1 ) ]]; then
+        shift
+        set -- exec -T "$@"
+    fi
+    "$dispatch" "$@"
+}
+
 core_dispatch_compose() {
     core_check_compose_command "$1" "$2" "${@:4}" || return 1
     "$3" "${@:4}"

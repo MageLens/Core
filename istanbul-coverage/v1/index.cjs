@@ -13,6 +13,20 @@ const {digest} = require('./artifacts.cjs');
 
 const schemaVersion = 1;
 
+function sourcePath(file, sourceRoot = 'src') {
+    return path.relative(sourceRoot, file.replaceAll('\\', '/')).replaceAll(path.sep, '/');
+}
+
+function createSourceScope(files, config, {sourceRoot = 'src', accept, exclude, reason, configuredFirst = false}) {
+    return createScope(files.filter(accept).map(file => sourcePath(file, sourceRoot)), config, {
+        sourceRoot,
+        exclusion(file, configured) {
+            if (configuredFirst && configured) return configured;
+            return exclude(file) ? {path: file, reason} : configured;
+        }
+    });
+}
+
 function createScope(files, config, {sourceRoot, exclusion = (file, configured) => configured}) {
     const available = new Set(files);
     const {libraries, exclusions, requiredExecuted} = validateScopeConfig(config);
@@ -311,4 +325,4 @@ function reportBrowser(run, {createContext, reports, sourceRoot = 'src', snapsho
     return groups;
 }
 
-module.exports = {digest, instrumentScope, createScope, browserInputs, mergeCounters, mergeCoverage, artifactBytes, preparedJson, reportBrowser};
+module.exports = {sourcePath, createSourceScope, digest, instrumentScope, createScope, browserInputs, mergeCounters, mergeCoverage, artifactBytes, preparedJson, reportBrowser};
