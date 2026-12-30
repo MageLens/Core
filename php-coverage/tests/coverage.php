@@ -13,7 +13,7 @@ use SebastianBergmann\CodeCoverage\Report\Html\Facade;
 
 require '/opt/report/vendor/autoload.php';
 require '/opt/pcov-tools/pcov_manifest_tools.php';
-require __DIR__ . '/../v1/index.php';
+require __DIR__ . '/../v1/collection-contract.php';
 
 function check(bool $ok, string $message): void
 {
@@ -81,35 +81,7 @@ rejects($collection->start(...), 'Prepare the run');
 file_put_contents("$root/collector.json", '{}');
 file_put_contents("$root/run.json", '{"id":"invalid"}');
 rejects($collection->start(...), 'Prepare the run');
-file_put_contents("$root/run.json", json_encode(['id' => $run]));
-$collection->start();
-foreach ([null, [], '', "$run\n", $attempt] as $token) {
-    check($collection->acquire($token) === null, 'Accepted missing, malformed or stale token');
-}
-$lock = $collection->acquire($run);
-check(is_resource($lock), 'Active request refused');
-$other = $collection->acquire($run);
-check(is_resource($other), 'Concurrent requests must share a lock');
-fclose($other);
-$probe = fopen("$root/collection.lock", 'c+');
-check(!flock($probe, LOCK_EX | LOCK_NB), 'Reporting could race an export');
-fclose($probe);
-fclose($lock);
-$child = proc_open([PHP_BINARY, '-r', <<<'CODE'
-require $argv[1];
-$lock = (new MageLens\Core\PhpCoverage\V1\Collection($argv[2], $argv[2]))->acquire($argv[3]);
-echo "ready\n";
-usleep(150000);
-touch($argv[2] . '/exported');
-fclose($lock);
-CODE, __DIR__ . '/../v1/index.php', $root, $run], [1 => ['pipe', 'w']], $pipes);
-check(fgets($pipes[1]) === "ready\n", 'Request process failed');
-$collection->stop();
-check(is_file("$root/exported"), 'Stop must drain requests');
-fclose($pipes[1]);
-check(proc_close($child) === 0, 'Request export failed');
-$collection->stop();
-check($collection->acquire($run) === null, 'Accepted request after stop');
+Php\assertCollectionLifecycle($root, $root);
 
 $runtime = "$root/runtime";
 $original = "$root/original";

@@ -63,6 +63,7 @@
     "./php-coverage/v1/composer.lock": "./php-coverage/v1/composer.lock",
     "./php-coverage/v1/build-pcov.sh": "./php-coverage/v1/build-pcov.sh",
     "./php-coverage/v1/verify.php": "./php-coverage/v1/verify.php",
+    "./php-coverage/v1/collection-contract.php": "./php-coverage/v1/collection-contract.php",
     "./shared-coverage/v1": "./shared-coverage/lib/index.cjs",
     "./browser-runner": "./browser-runner/index.cjs",
     "./browser-runner/*.sh": "./browser-runner/*.sh",

@@ -33,7 +33,7 @@ function windows(source) {
 }
 
 function productionScript(file, source) {
-    if (/(?:^|\/)(?:tests?|__tests__)(?:\/|$)|\.(?:test|spec)\./.test(file) || source.includes('\0')) return false;
+    if (source.includes('\0')) return false;
     return /(?:\.(?:[cm]?[jt]sx?|php|phtml|sh|bash|py)|(?:^|\/)Dockerfile)$/.test(file)
         || /^#!|^\s*(?:function\s+|\w+\s*\(\s*\)\s*\{)|\b(?:function\s*\w*\([^)]*\)\s*\{|require\(|module\.exports|RUN\s+)|=>\s*\{/m.test(source);
 }
@@ -62,15 +62,20 @@ function checkArchitecture(...roots) {
             if (!file || !fs.lstatSync(absolute).isFile()) continue;
             const source = fs.readFileSync(absolute, 'utf8');
             if (!productionScript(file, source)) continue;
+            // Tooling and test fixtures must not carry a production copy in
+            // either direction. Do not compare test scaffolds to one another.
+            const scaffold = /\.(?:test|spec)\./.test(file) ||
+                (/(?:^|\/)(?:tests?|__tests__)(?:\/|$)/.test(file) && !source.includes('@magelens/core/'));
             const body = source.replace(/^\s*(?:\/\*[^]*?\*\/|\/\/[^\n]*|#[^\n]*)/gm, '').trim();
             // Identical calls are the intended replacement for identical implementations.
             const delegates = /^<\?php\s+(?:declare\(strict_types=1\);\s+)?require(?:_once)?\s+['"][^'"]+['"];?$/.test(body) ||
                 /^require\(['"]@magelens\/core\/[^'"]+['"]\)\.\w+\(\);?$/.test(body) ||
                 /^source "\$\(dirname "\$0"\)\/common"\s+dc "\$@"$/.test(body);
-            if (!delegates && body && exact.has(body) && exact.get(body).root !== root)
+            const copy = exact.get(body);
+            if (!delegates && body && copy && copy.root !== root && !(scaffold && copy.scaffold))
                 throw new Error('Duplicate implementation in ' + absolute + ' and ' + exact.get(body).absolute);
-            if (body) exact.set(body, {root, absolute});
-            if (root !== core) {
+            if (body && (!copy || !scaffold)) exact.set(body, {root, absolute, scaffold});
+            if (root !== core && !scaffold) {
                 if (/\.collectFilesForProject\s*\(|\bcypress\.run\s*\(|\b(?:warmupPlaywright|cypressResults|playwrightResults|playwrightBrowser)\s*\(/.test(source))
                     throw new Error('Local runner implementation in ' + file);
                 if (['bin/run-coverage', 'bin/install', 'install.sh'].includes(file.replace(/^compose\//, '')) &&
@@ -82,11 +87,11 @@ function checkArchitecture(...roots) {
             }
             for (const key of windows(source)) {
                 const previous = owners.get(key);
-                if (previous) throw new Error('Shared control flow in ' + absolute + ' and ' + previous.absolute);
-                current.set(key, {absolute});
+                if (previous && !(scaffold && previous.scaffold)) throw new Error('Shared control flow in ' + absolute + ' and ' + previous.absolute);
+                if (!scaffold || !current.has(key)) current.set(key, {absolute, scaffold});
             }
         }
-        for (const [key, owner] of current) owners.set(key, owner);
+        for (const [key, owner] of current) if (!owner.scaffold || !owners.has(key)) owners.set(key, owner);
     }
     scan(core, coreSources());
     for (const root of roots) {

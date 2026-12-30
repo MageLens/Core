@@ -96,3 +96,9 @@ test('pure imports and direct delegation contain no local implementation', t => 
     const body = "<?php\ndeclare(strict_types=1);\nrequire '/opt/tool.php';";
     checkArchitecture(adapter(t,'run.php',body),adapter(t,'bin/launch.php',body));
 });
+
+test('a workflow helper cannot hide a generated production copy in test infrastructure', t => {
+    const first = adapter(t,'src/measure.cjs', graphics);
+    const second = adapter(t, 'tests/release/produce.cjs', 'function build(){\n'+ graphics + '\n}');
+    assert.throws(() => checkArchitecture(first,second),/Shared control flow/);
+});
