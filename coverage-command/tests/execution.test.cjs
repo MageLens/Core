@@ -28,7 +28,7 @@ function workspace(t) {
     return {cwd, write, run, execute};
 }
 
-for (const [termination, code] of [['SIGTERM', 143], ['SIGINT', 130], ['SIGKILL', 137], [143, 143], [1, 1], [0, 1]]) {
+for (const [termination, code] of [['SIGTERM', 143], ['SIGINT', 130], ['SIGKILL', 137], [143, 143], [124, 124], [2, 2], [1, 1], [0, 1]]) {
     test(`Playwright exit ${termination} is checked after the reporter writes a completed failure`, t => {
         const {cwd, run, write} = workspace(t);
         fs.mkdirSync(path.join(cwd, 'coverage'));
@@ -52,6 +52,17 @@ for (const [termination, code] of [['SIGTERM', 143], ['SIGINT', 130], ['SIGKILL'
             const publish=()=>api.reportOutcome(read('coverage/run.json'),'playwright',read('coverage/playwright-results.json'),
                 {run:'current',playwright:${launch.status}},{file:'selection',executionCount:()=>1});
             ${termination === 1 ? "require('node:assert').equal(publish().failed,1)" : "require('node:assert').throws(publish,/exit status/)"}`);
+        if (termination === 0) {
+            // The reporter completed, but the parent couldn't record the native exit.
+            const blocked = run(`require('node:fs').writeFileSync=()=>{throw Error('Read-only evidence')};
+                api.runBrowser('playwright',{argv:['--selection','selection'],${load}})`, 1);
+            assert.match(blocked.stderr, /Read-only evidence/);
+            run(`const report=require('./coverage/playwright-results.json');
+                const assert=require('node:assert/strict');
+                assert.ok(!Object.hasOwn(report,'nativeExitCode'));
+                assert.throws(()=>api.reportOutcome(require('./coverage/run.json'),'playwright',report,
+                    {run:'current',playwright:1},{file:'selection',executionCount:()=>1}),/exit status/);`);
+        }
         if (typeof termination === 'string') {
             run(`require('node:assert').rejects(api.executeSuite('playwright','selection',{native:true,${load}}),
                 {signal:'${termination}',exitCode:${code}})`);
@@ -158,6 +169,9 @@ test('Playwright requires every project even when the file inventory is unchange
     execute();
     run(`const report = require('./playwright-results.json');
         const selection = api.selectedSuite('selection','playwright');
+        const {nativeExitCode, ...unconfirmed} = report;
+        require('node:assert/strict').equal(nativeExitCode, 0);
+        require('node:assert/strict').throws(()=>api.checkResults(selection,unconfirmed,selection.id), /suite did not pass/);
         report.projects.pop();
         require('node:assert/strict').throws(()=>api.checkResults(selection,report,selection.id), /Playwright project/);`);
 });

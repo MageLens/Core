@@ -131,6 +131,14 @@ function recordedOutcome(file, run, results) {
     return selectionOutcome(selection, results, selectionOptions(selection, run.id));
 }
 
+// An unbound archive can predate native exit evidence. A prepared Playwright
+// run must have reached both the reporter and the parent process.
+function nativeExitMatches(runner, results, code, prepared) {
+    if (runner === 'playwright' && code !== Number(results.totalFailed > 0)) return false;
+    if (Object.hasOwn(results, 'nativeExitCode')) return results.nativeExitCode === code;
+    return runner !== 'playwright' || !prepared;
+}
+
 // A report may include failing tests. An interrupted or inconsistent suite cannot be published.
 function reportOutcome(run, runner, results, exits, {file, executionCount} = {}) {
     const name = runner === 'cli' ? 'CLI' : runner === 'playwright' ? 'Playwright' : 'Cypress';
@@ -140,7 +148,7 @@ function reportOutcome(run, runner, results, exits, {file, executionCount} = {})
     const failed = outcome.failed > 0;
     const code = exits[runner];
     if (!suite.suiteCompleted(runner, results) || !Number.isInteger(code) || code < 0 || interruptedExit(code) ||
-        (Object.hasOwn(results, 'nativeExitCode') && results.nativeExitCode !== code) ||
+        !nativeExitMatches(runner, results, code, hasPreparedSelection(run)) ||
         (code !== 0) !== failed || (outcome.status === 'failed') !== failed) {
         throw new Error(`The ${name} suite ended with exit status ${code} and run status ${results.status ?? 'none'} but reported ${outcome.failed} failed tests`);
     }
@@ -216,7 +224,7 @@ function checkResults(selection, results, run, policy, directory) {
     requireRun(results, run);
     const options = selectionOptions(selection, run, directory);
     const name = selection.runner === 'cypress' ? 'Cypress' : 'Playwright';
-    if (results.runner !== selection.runner || (Object.hasOwn(results, 'nativeExitCode') && results.nativeExitCode !== 0) ||
+    if (results.runner !== selection.runner || !nativeExitMatches(selection.runner, results, 0, selection.id) ||
         !suite.suitePassed(results, expectedSpecs(selection, {...options, report: results}), policy))
         throw new Error('The full ' + name + ' suite did not pass. Inspect ' + resultPath(selection.runner, directory));
 }
