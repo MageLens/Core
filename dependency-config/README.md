@@ -16,4 +16,4 @@ Use `--print-all` for complete dependency provenance, including checksums. The `
 
 After host verification, `core_stage_cache CACHE_HOME` prepares both files for an offline disposable environment. All subsequent uses verify the bootstrap and archive again.
 
-Host-side CommonJS checks can run as `core_host_node SCRIPT [ARG...]` after selecting a package. This exposes built-in-only APIs such as `@magelens/core/shared-coverage/v1/data` and `@magelens/core/istanbul-coverage/v1/artifacts` through a disposable `NODE_PATH` from the verified archive. The application and its installed modules stay unchanged. Use the normal locked npm installation for APIs with external dependencies.
+Host-side CommonJS checks can run as `core_host_node SCRIPT [ARG...]` after selecting a package. This exposes built-in-only APIs such as `@magelens/core/shared-coverage/v1/data` and `@magelens/core/istanbul-coverage/v1/artifacts` through a disposable verified archive. A Node 24 resolution hook keeps stale local packages from shadowing the archive. The application and its installed modules stay unchanged. Use the normal locked npm installation for APIs with external dependencies.

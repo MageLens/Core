@@ -178,9 +178,7 @@ function checkBrowserIdentity(results, pin) {
 }
 
 function readRunId() {
-    const {id} = read('coverage/run.json');
-    if (!suite.isCoverageId(id)) throw new Error('Invalid coverage run ID');
-    return id;
+    return suite.readCoverageRun().id;
 }
 
 function reportRunner(run) {

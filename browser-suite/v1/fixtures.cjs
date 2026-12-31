@@ -5,7 +5,7 @@
 const fs = require('node:fs');
 const {readJson} = require('../../shared-coverage/lib/data.cjs');
 const {randomUUID} = require('node:crypto');
-const {coverageCookies, disablePageTransitions} = require('./browser.cjs');
+const {coverageCookies, disablePageTransitions, isCoverageId} = require('./browser.cjs');
 const {installCoveragePublisher, recordCoverageSnapshot} = require('./snapshots.cjs');
 
 async function observeApplicationErrors(context, use, expect, onFirst) {
@@ -32,12 +32,17 @@ async function observeApplicationErrors(context, use, expect, onFirst) {
     }
 }
 
+function readCoverageRun() {
+    const run = readJson('coverage/run.json');
+    if (!isCoverageId(run?.id)) throw new Error('Invalid coverage run ID');
+    return run;
+}
+
 // Install before navigation and keep attempt-specific evidence in adapter hooks.
 async function withPlaywrightCoverage(context, baseURL, use, {
     attempt, initialize, publisher, publisherOptions, receive, beforeMerge, output, onCollected, onError
 } = {}) {
-    const run = readJson('coverage/run.json');
-    if (!run.id) throw new Error('Missing coverage run identity');
+    const run = readCoverageRun();
     await context.addInitScript(disablePageTransitions);
     await initialize?.(run);
     await context.addCookies(coverageCookies(baseURL, run.id, attempt, {sameSite: 'Lax', secure: true}));
@@ -96,7 +101,7 @@ async function withPlaywrightCoverage(context, baseURL, use, {
 }
 
 module.exports = playwrightBrowser => ({
-    observeApplicationErrors, withPlaywrightCoverage, installCoveragePublisher, recordCoverageSnapshot,
+    readCoverageRun, observeApplicationErrors, withPlaywrightCoverage, installCoveragePublisher, recordCoverageSnapshot,
     browserIdentityFixture: type => [async ({browser}, use, testInfo) => {
         testInfo.annotations.push({type, description: JSON.stringify(await playwrightBrowser(browser))});
         await use();

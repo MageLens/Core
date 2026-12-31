@@ -33,6 +33,18 @@ test('auto fixture records actual identity and application errors from existing 
     for (const page of pages) assert.equal(page.listenerCount('pageerror'), 0);
 });
 
+test('Playwright rejects invalid evidence before installing browser hooks or cookies', async t => {
+    const cwd = process.cwd();
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'invalid-'));
+    t.after(() => { process.chdir(cwd); fs.rmSync(root, {force: true, recursive: true}); });
+    process.chdir(root);
+    fs.mkdirSync('coverage');
+    for (const id of [null, 100, 'a'.repeat(32) + '\n', 'x'.repeat(32), ['a'.repeat(32)]]) {
+        fs.writeFileSync('coverage/run.json', JSON.stringify({id}));
+        await assert.rejects(withPlaywrightCoverage({}, 'https://example.test', assert.fail), /Invalid coverage run ID/);
+    }
+});
+
 for (const failure of ['close', 'teardown', 'navigation', null]) {
     test('frame transfer, run cookies and cleanup with ' + (failure || 'successful publication'), async t => {
         const cwd = process.cwd();
@@ -40,7 +52,7 @@ for (const failure of ['close', 'teardown', 'navigation', null]) {
         t.after(() => { process.chdir(cwd); fs.rmSync(root, {force: true, recursive: true}); });
         process.chdir(root);
         fs.mkdirSync('coverage');
-        fs.writeFileSync('coverage/run.json', JSON.stringify({id: 'current'}));
+        fs.writeFileSync('coverage/run.json', JSON.stringify({id: 'a'.repeat(32)}));
         let transfers = 0, collected, recorded;
         const close = async () => {};
         const page = {close, frames: () => [{evaluate() {
@@ -53,7 +65,7 @@ for (const failure of ['close', 'teardown', 'navigation', null]) {
         const context = Object.assign(new EventEmitter(), {
             pages: () => [page], addInitScript() {},
             addCookies(cookies) {
-                assert.deepEqual(cookies.map(cookie => [cookie.domain, cookie.value]), [['example.test', 'current'], ['example.test', 'attempt']]);
+                assert.deepEqual(cookies.map(cookie => [cookie.domain, cookie.value]), [['example.test', 'a'.repeat(32)], ['example.test', 'attempt']]);
             },
             exposeBinding(binding, receive) { receive({}, {id: 'document', coverage: {}}); }
         });

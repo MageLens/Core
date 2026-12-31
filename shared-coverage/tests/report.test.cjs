@@ -6,6 +6,14 @@ const assert = require('node:assert/strict');
 const {test} = require('node:test');
 const {adapters, link, metric, page, render, renderDirectory, reportSchemaVersion, versionReportData} = require('@magelens/core/shared-coverage/v1');
 
+const {directoryData} = require('@magelens/core/shared-coverage/v1/data');
+
+test('embedded directory evidence requires a complete JSON script', () => {
+    const tag = '<script type="application/json" id="coverage-data">';
+    for (const body of ['', tag, tag + '{}', tag + '{</script>']) assert.throws(() => directoryData(body));
+    assert.deepEqual(directoryData('<main>' + tag + '\n{"files":[]}\n</script></main>'), {files: []});
+});
+
 test('browser diagnostics and rendered reports use the same HTML escaping', () => {
     const {escapeHtml} = require('@magelens/core/shared-coverage/v1/format');
     assert.equal(escapeHtml, require('@magelens/core/shared-coverage/v1').escapeHtml);
@@ -40,7 +48,7 @@ test('embedded directory links use the configured relative path without changing
     const model = {files: [{href: 'view.html'}], directories: [], embeddedPrefix: 'sub/'};
     for (const [embedded, href] of [[true, 'sub/view.html'], [false, 'view.html']]) {
         const html = renderDirectory({...model, embedded});
-        const data = JSON.parse(html.match(/id="coverage-data">([^<]+)/)[1]);
+        const data = directoryData(html);
         assert.equal(data.files[0].href, href);
         if (!embedded) assert.ok(html.includes('>⌂</span>'));
     }
@@ -54,7 +62,7 @@ test('both directory navigation links use the same default or custom overview UR
         for (const id of ['report-back', 'report-overview']) {
             assert.ok(html.includes(`id="${id}" href="${expected}"`), id);
         }
-        const data = JSON.parse(html.match(/<script type="application\/json" id="coverage-data">([^<]+)/)[1]);
+        const data = directoryData(html);
         assert.equal(data.overviewHref, expected);
     }
 });

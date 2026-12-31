@@ -97,7 +97,7 @@ function logic(node, standalone = false) {
     }
 }
 
-function php(source, result, file) {
+function php(source, result, file, generated = false) {
     if (!/<\?(?:php|=)|\b(?:function\s*\w*|fn)\s*\([^)]*\$\w/i.test(source)) return;
     const tree = parse(source, file);
     if (!tree) {
@@ -105,6 +105,9 @@ function php(source, result, file) {
         return;
     }
     walk(tree, (node, parent) => {
+        if (!generated && (node.kind === 'string' || node.kind === 'nowdoc')) {
+            php(node.value, result, '', true);
+        }
         const pattern = matcher(node);
         if (pattern !== undefined) result.add('fragment php-pattern ' + pattern);
         if (functions.has(node.kind)) {

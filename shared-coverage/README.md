@@ -34,4 +34,4 @@ Use `formatRatio({covered, total})` and `writeCompactBadge(directory, name, labe
 
 Once the adapter verifies its report prerequisites, `publishSummary({summary, saveBadges, order, after, message})` writes the prepared artifacts in the declared `summary-first` or `badges-first` order. The optional `after` callback runs before clearing the active run marker. Compact SVG rendering can be installed with the reporting files alone.
 
-Use `readJson(file)` or `jsonReader(directory)` from `@magelens/core/shared-coverage/v1/data` to read local evidence. Both read fresh UTF-8 bytes and throw on missing or invalid JSON.
+Use `readJson(file)` or `jsonReader(directory)` from `@magelens/core/shared-coverage/v1/data` to read local evidence. Both read fresh UTF-8 bytes and throw on missing or invalid JSON. Use `directoryData(html)` from the same API to read the embedded directory JSON in a rendered report.

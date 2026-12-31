@@ -101,6 +101,12 @@ test('host evidence tools resolve the verified package offline and clean up even
     `);
     const invoke = code => run('curl() { return 7; }; core_select_package 1.0.0 ' +
         digest + ' "" curl; core_host_node check.cjs "two words" ' + code, {TMPDIR: cwd, NODE_PATH: ''});
+    // Local packages take precedence over NODE_PATH. They must never shadow
+    // the freshly verified implementation, even after changing revisions.
+    const stale = path.join(cwd, 'node_modules/@magelens/core');
+    fs.mkdirSync(stale, {recursive: true});
+    fs.writeFileSync(path.join(stale, 'package.json'), JSON.stringify({exports: {'./*': './stale.cjs'}}));
+    fs.writeFileSync(path.join(stale, 'stale.cjs'), 'throw Error("loaded stale host tools")');
     const initial = fs.readdirSync(cwd);
     for (const code of [0, 17]) {
         const result = invoke(code);

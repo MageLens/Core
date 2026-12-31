@@ -203,6 +203,14 @@ test('unrelated short PHP computations match across adapters, including generate
     assert.throws(() => checkArchitecture(emit), /Shared computation/);
 });
 
+test('generated PHP files cannot embed short Core functions in PHP strings or nowdocs', t => {
+    const source = '<?php ' + validId;
+    for (const literal of ["'" + source.replaceAll("'", "\\'") + "'", "<<<'SOURCE'\n" + source + "\nSOURCE"]) {
+        const fixture = adapter(t, 'tools/build.php', "<?php file_put_contents('v.php', " + literal + ");");
+        assert.throws(() => checkArchitecture(fixture), /Shared computation/);
+    }
+});
+
 test('a PHP evidence reader with renamed arguments and local storage remains a copy', t => {
     const data = fs.readFileSync(path.resolve(__dirname, '../../php-coverage/v1/data.php'), 'utf8');
     const reader = data.match(/^function readJson\([^]*?^\}/m)[0].replace(/^function .+/, 'function load($file, $missing)')

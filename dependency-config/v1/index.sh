@@ -148,7 +148,7 @@ core_host_node() (
     trap 'rm -rf -- "$modules"' EXIT
     mkdir -p "$modules/@magelens/core" &&
         tar -xzf "$archive" -C "$modules/@magelens/core" --strip-components=1 "$CORE_ARCHIVE_ROOT" &&
-        NODE_PATH="$modules" node "$@"
+        node --require "$modules/@magelens/core/dependency-config/v1/host.cjs" "$@"
 )
 
 source_core() {

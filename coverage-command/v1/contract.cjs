@@ -159,7 +159,8 @@ function seedHostTools(cache, revision) {
     const stage = fs.mkdtempSync(path.join(cache, 'stage-'));
     const name = 'Core-' + revision;
     try {
-        copyFixtureFiles(core, path.join(stage, name), ['package.json', 'shared-coverage/lib/data.cjs',
+        copyFixtureFiles(core, path.join(stage, name), ['package.json', 'dependency-config/v1/host.cjs',
+            'shared-coverage/lib/data.cjs',
             'istanbul-coverage/v1/artifacts.cjs', 'coverage-command/v1/cli.cjs', 'browser-suite/v1/browser.cjs',
             'browser-suite/v1/results.cjs']);
         const archive = execFileSync('tar', ['czf', '-', name], {cwd: stage});
