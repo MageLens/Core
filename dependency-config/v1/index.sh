@@ -18,7 +18,7 @@ _core_write_loader() (
     [[ -f $target ]] && return 0
     mkdir -p "${target%/*}" || return 1
     temporary=$(mktemp "$target.XXXXXXXX") || return 1
-    trap 'rm -f -- "$temporary"' EXIT
+    trap "$(printf 'rm -f -- %q' "$temporary")" EXIT
     printf '%s\n' "$2" > "$temporary" && mv -f "$temporary" "$target"
 )
 
@@ -113,7 +113,7 @@ verified_core_archive() (
     if [[ ! -f $archive ]]; then
         mkdir -p "$cache" || return 1
         temporary=$(mktemp "$cache/download.XXXXXXXX") || return 1
-        trap 'rm -f -- "$temporary"' EXIT
+        trap "$(printf 'rm -f -- %q' "$temporary")" EXIT
         if [[ $CORE_DOWNLOAD_TOOL == wget ]]; then
             wget -q --timeout=30 --tries=3 -O "$temporary" "$CORE_ARCHIVE_URL"
         else
@@ -145,7 +145,9 @@ core_host_node() (
     local archive modules
     archive=$(verified_core_archive) || return 1
     modules=$(mktemp -d "${TMPDIR:-/tmp}/core-node.XXXXXXXX") || return 1
-    trap 'rm -rf -- "$modules"' EXIT
+    # Bash 3.2 can unwind function locals before a subshell's EXIT trap.
+    # Capture the shell-quoted path now, including spaces or metacharacters.
+    trap "$(printf 'rm -rf -- %q' "$modules")" EXIT
     mkdir -p "$modules/@magelens/core" &&
         tar -xzf "$archive" -C "$modules/@magelens/core" --strip-components=1 "$CORE_ARCHIVE_ROOT" &&
         node --require "$modules/@magelens/core/dependency-config/v1/host.cjs" "$@"

@@ -99,8 +99,10 @@ test('host evidence tools resolve the verified package offline and clean up even
         console.log(process.argv[2]);
         process.exitCode = Number(process.argv[3]);
     `);
+    const temp = path.join(cwd, "tmp ' $unset [meta]");
+    fs.mkdirSync(temp);
     const invoke = code => run('curl() { return 7; }; core_select_package 1.0.0 ' +
-        digest + ' "" curl; core_host_node check.cjs "two words" ' + code, {TMPDIR: cwd, NODE_PATH: ''});
+        digest + ' "" curl; core_host_node check.cjs "two words" ' + code, {TMPDIR: temp, NODE_PATH: ''});
     // Local packages take precedence over NODE_PATH. They must never shadow
     // the freshly verified implementation, even after changing revisions.
     const stale = path.join(cwd, 'node_modules/@magelens/core');
@@ -112,6 +114,7 @@ test('host evidence tools resolve the verified package offline and clean up even
         const result = invoke(code);
         assert.equal(result.status, code, result.stderr);
         assert.equal(result.stdout, 'two words\n');
+        assert.deepEqual(fs.readdirSync(temp), []);
         assert.deepEqual(fs.readdirSync(cwd), initial);
     }
     fs.writeFileSync(file, 'invalid');
