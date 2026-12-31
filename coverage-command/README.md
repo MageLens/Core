@@ -34,7 +34,7 @@ Framework callbacks retain their service and signal handling. Pass each executor
 - `core_prepare_fixtures HOOK_COMMAND...` records pending cleanup, runs `before` and writes the `prepare` output to `coverage/project-fixtures.json`. Use `core_cleanup_fixtures HOOK_COMMAND...` on exit and during recovery. The marker survives a failed cleanup.
 - `core_start_collection TOOLS PHP_COMMAND...` builds the manifest before starting collection. Use `core_stop_collection COLLECTION_COMMAND...` to stop an active collection. A recovery image can supply its own collection path.
 - `core_cleanup_pending` and `core_fixtures_active` indicate whether a store adapter must restore its instrumented services or database for cleanup.
-- `core_run_id RUNNER_COMMAND...` reads and validates the current run ID through the installed runner.
+- `core_run_id RUNNER_COMMAND...` reads and validates the current run ID through the installed runner. The Node API `readRunId()` checks the original JSON value before it enters the shell.
 
 ## Running coverage
 
@@ -113,6 +113,8 @@ Use `pcovScopeIni(roots, {exclude, includeDirectory})` for the PHP startup filte
 
 Use `createCliSuite({usage})` to supply test registration and command functions. Run `runCli({suite, specs, openRelay, projectPath, startAttempt, finishAttempt})` in a dedicated Node process. Pass the selected spec paths through `specs()` and provide a platform transport through `openRelay(onError)`. Its `exchange(request)` resolves one response containing exactly `code` (integer from 0 to 123), `stdout` and `stderr` (strings). A relay can reject or supply `relayExitCode`. Reserve codes from 124 for execution failures, including timeouts and signals. A test may assert an expected nonzero application code.
 
+For host tools that do not need discovery, `@magelens/core/coverage-command/v1/cli` exposes the same `createCliSuite` and `runCli` using only built-ins.
+
 The runner waits for queued commands and `close()`, records transport failures separately from assertions and confirms success or failure only on natural process exit. Diagnostics go to stderr. An empty suite is valid. Call `cliOutcome()` before preparing exports and `cliOutcome(run, exits)` at publication. Both return `{results, outcome}` for validated evidence. The `coverage-command/v1/completion-contract` entry supplies wire fixtures and a common status matrix for integration tests.
 
 ## Publication checks
@@ -133,9 +135,9 @@ Playwright plans and reports list each project's name and checkout-relative spec
 
 Saved suites reject focused tests, sharding, positional filters and command-line selection overrides such as `--project` and `--grep`. The Playwright `args` option accepts `--output`, `--workers` (`-j`), `--retries`, `--timeout`, `--trace`, `--global-timeout`, `--max-failures`, `--headed`, `--quiet`, `--fully-parallel`, `--fail-on-flaky-tests` and `--forbid-only`.
 
-For isolated shell tests only, source `coverage-command/v1/runner-stub.sh` after the Compose API. It redirects the disposable probe to the fixture’s `dc` function. Forward simulated commands to `core_test_browser` with the command text and define `adapter_test_selection` for application-specific interruption handling. The Node contract module provides `registerWarmupTests()` and `assertSourcePaths(exclude, {excluded, included})` for adapter test suites.
+For isolated shell tests only, source `coverage-command/v1/runner-stub.sh` after the Compose API. It redirects the disposable probe to the fixture’s `dc` function. Forward simulated commands to `core_test_browser` with the command text and define `adapter_test_selection` for application-specific interruption handling. The Node contract module provides `copyFixtureFiles(source, destination, entries)`, `registerWarmupTests()` and `assertSourcePaths(exclude, {excluded, included})` for adapter test suites.
 
-The `coverage-command/v1/contract` export checks a standalone adapter with `checkAdapter(root)`. Run `checkArchitecture(...roots)` across checkouts to compare normalized control flow in addition to the Git blob comparison. It scans tracked production JavaScript, TypeScript and shell scripts throughout each checkout, including helpers outside the command entry points.
+The `coverage-command/v1/contract` export checks a standalone adapter with `checkAdapter(root)`. Run `checkArchitecture(...roots)` across checkouts to compare normalized control flow in addition to the Git blob comparison. It parses JavaScript, TypeScript and PHP functions, checks shell and Docker command sequences, and compares production code with tracked test tooling. Short predicates, renamed methods and JSON reader implementations are covered. Direct delegation to a shared helper is permitted.
 
 ### Joint architecture check
 

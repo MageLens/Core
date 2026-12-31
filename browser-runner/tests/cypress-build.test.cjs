@@ -45,6 +45,13 @@ test('the versioned import and tag-based import share one implementation', () =>
     assert.equal(require('@magelens/core/browser-runner/v1'), require('@magelens/core/browser-runner'));
 });
 
+test('native Cypress launches always use the installed headed Chrome and preserve project options', async () => {
+    const {launchCypress} = require('@magelens/core/browser-runner/v1');
+    const result = await launchCypress({run: async options => options},
+        {project: 'probe', runnerUi: false, browser: 'electron', headed: false});
+    assert.deepEqual(result, {project: 'probe', runnerUi: false, browser: 'chrome-for-testing', headed: true});
+});
+
 test('provenance hashes the exact patch bytes in a standalone source stage without npm', t => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'runner-source-'));
     t.after(() => fs.rmSync(root, {recursive: true, force: true}));

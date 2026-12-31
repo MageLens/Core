@@ -6,6 +6,7 @@ const assert = require('node:assert/strict');
 const {createRequire} = require('node:module');
 const path = require('node:path');
 const {source, provenance, verifyInstalled, verifyCypress} = require('./cypress-source/provenance.cjs');
+const {launchCypress} = require('./cypress-spec.cjs');
 const {verifyChrome} = require('./chrome.cjs');
 const {runRegressions, verifyRegressions} = require('./regressions/run.cjs');
 const {synchronize} = require('./sync-node-modules.cjs');
@@ -27,4 +28,4 @@ function verifyPlaywright() {
     }
 }
 
-module.exports = {runnerVersions, verifyPlaywright, verifyCypress, source, provenance, verifyInstalled, verifyChrome, runRegressions, verifyRegressions, synchronize};
+module.exports = {launchCypress, runnerVersions, verifyPlaywright, verifyCypress, source, provenance, verifyInstalled, verifyChrome, runRegressions, verifyRegressions, synchronize};

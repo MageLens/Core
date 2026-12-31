@@ -584,7 +584,7 @@ core_stop_collection() {
 
 core_run_id() {
     local id
-    if ! id=$("$@" node -p "require('./coverage/run.json').id") || [[ ! $id =~ ^[a-f0-9]{32}$ ]]; then
+    if ! id=$("$@" node -p "require('@magelens/core/coverage-command/v1').readRunId()") || [[ ! $id =~ ^[a-f0-9]{32}$ ]]; then
         _core_command_error 'Cannot read the current run ID from coverage/run.json.'
         return 1
     fi

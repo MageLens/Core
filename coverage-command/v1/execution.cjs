@@ -12,6 +12,7 @@ const {constants} = require('node:os');
 const {spawnSync} = require('node:child_process');
 const {parseArgs} = require('node:util');
 const loadRunner = require('node:module').createRequire(path.resolve('package.json'));
+const {launchCypress} = require('../../browser-runner/cypress-spec.cjs');
 const {verifyChrome} = require('../../browser-runner/chrome.cjs');
 const suite = require('../../browser-suite/v1/index.cjs');
 const {readConfig, checkRunner, discoverSpecs, playwrightSelection, discoverForCommand, readSelection,
@@ -176,6 +177,12 @@ function checkBrowserIdentity(results, pin) {
     verifyChrome(results.browser.version, pin?.version ?? null);
 }
 
+function readRunId() {
+    const {id} = read('coverage/run.json');
+    if (!suite.isCoverageId(id)) throw new Error('Invalid coverage run ID');
+    return id;
+}
+
 function reportRunner(run) {
     const runner = run.runner ?? 'cypress';
     checkRunner(runner);
@@ -309,7 +316,7 @@ async function runCypress(id, options, output, load) {
     load('@magelens/core/browser-runner/v1').verifyInstalled();
     let results;
     try {
-        results = await load('cypress').run({...options, browser: 'chrome-for-testing', headed: true});
+        results = await launchCypress(load('cypress'), options);
     } catch (error) {
         // A rejecting module never completed, even if a plugin wrote output.
         fs.rmSync(output, {force: true});
@@ -382,4 +389,4 @@ function runBrowser(runner, options) {
 }
 
 module.exports = {nativeSelection, selectedSuite, discoverSuite, executeSuite, runBrowser, childExitCode, interruptedExit: suite.interruptedExit, reporter, selectionOptions,
-    checkResults, checkCollection, checkReportDirectories, checkReportPages, checkBrowserIdentity, reportOutcome, cliOutcome, reportRunner, browserReport, writeResultBadges, preparedSelection, recordedOutcome, ...runnerConfig};
+    checkResults, checkCollection, checkReportDirectories, checkReportPages, checkBrowserIdentity, reportOutcome, cliOutcome, readRunId, reportRunner, browserReport, writeResultBadges, preparedSelection, recordedOutcome, ...runnerConfig};

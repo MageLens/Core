@@ -9,16 +9,13 @@ declare(strict_types=1);
 
 namespace MageLens\Core\PhpCoverage\V1;
 
-use RuntimeException;
-
 require_once __DIR__ . '/index.php';
+require_once __DIR__ . '/assert-contract.php';
 
 /** Test only. Use disposable directories. Return the final closed run ID. */
 function assertCollectionLifecycle(string $directory, string $stateDirectory): string
 {
-    $check = static function (bool $ok, string $message): void {
-        if (!$ok) throw new RuntimeException($message);
-    };
+    $check = assertContract(...);
     $collection = new Collection($directory, $stateDirectory);
     $run = str_repeat('a', 32);
     $next = str_repeat('b', 32);

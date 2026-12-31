@@ -162,6 +162,94 @@ for (const [moduleName, names] of [
     }
 }
 
+const phpCollection = fs.readFileSync(path.resolve(__dirname, '../../php-coverage/v1/collection.php'), 'utf8');
+const validId = phpCollection.match(/^function validId\([^]*?^\}/m)[0];
+const phpDelegate = String.raw`<?php
+use MageLens\Core\PhpCoverage\V1 as Evidence;
+function accepts($value) { return Evidence\validId($value); }`;
+
+test('a short PHP production helper cannot hide among other declarations', t => {
+    const file = 'lib/moved.php';
+    const root = adapter(t, file, '<?php namespace Extra; const FLAG = 2;\n' + validId + '\nclass Adapter {}');
+    assert.throws(() => checkArchitecture(root), /Shared computation in .*moved\.php/);
+    fs.writeFileSync(path.join(root, file), phpDelegate);
+    checkArchitecture(root, adapter(t, 'lib/check.php', phpDelegate));
+});
+
+test('short PHP expressions survive method, parameter, closure and local variable changes', t => {
+    const predicate = validId.match(/return (.+);/)[1].replaceAll('$id', '$token');
+    const copies = [
+        'class Gate { private static ' + validId.replace('validId', 'check').replaceAll('$id', '$value')
+            .replace('return ', 'return /* changed */ ') + ' }',
+        '$check = static fn($token) => ' + predicate + ';',
+        '$check = function ($token) { $result = ' + predicate + '; return $result; };',
+        'function record($label, $token) { logStep($label); return ' + predicate + '; }'
+    ];
+    for (const copy of copies)
+        assert.throws(() => checkArchitecture(adapter(t, 'tests/helper.phtml', '<?php ' + copy)), /Shared computation/, copy);
+});
+
+test('a predicate in a native request guard cannot duplicate a standalone PHP matcher', t => {
+    const check = '<?php if ($value !== null && !preg_match("~^[0-9a-f]{32}$~D", $value)) stop();';
+    assert.throws(() => checkArchitecture(adapter(t, 'tools/request.inc', check)), /Shared computation/);
+    checkArchitecture(adapter(t, 'tools/other.php', check.replace('{32}', '{64}')));
+});
+
+test('unrelated short PHP computations match across adapters, including generated files', t => {
+    const first = adapter(t, 'src/report.php', '<?php function basis($line) { return round($line * 100, 2); }');
+    const second = adapter(t, 'tools/create', "cat > tool <<'PHP'\n<?php $calc = fn($x) => round($x*100,2);\nPHP");
+    assert.throws(() => checkArchitecture(first, second), /Shared computation/);
+    const emit = adapter(t, 'tests/build.js', 'write(' + JSON.stringify(validId) + ');');
+    assert.throws(() => checkArchitecture(emit), /Shared computation/);
+});
+
+test('a PHP evidence reader with renamed arguments and local storage remains a copy', t => {
+    const data = fs.readFileSync(path.resolve(__dirname, '../../php-coverage/v1/data.php'), 'utf8');
+    const reader = data.match(/^function readJson\([^]*?^\}/m)[0].replace(/^function .+/, 'function load($file, $missing)')
+        .replaceAll('$file', '$source').replaceAll('$json', '$record').replaceAll('$missing', '$error');
+    const root = adapter(t, 'tools/build.php', '<?php namespace Example;\n' + reader);
+    assert.throws(() => checkArchitecture(root), /Shared computation/);
+    fs.writeFileSync(path.join(root, 'tools/build.php'), phpDelegate.replace('validId', 'readJson'));
+    checkArchitecture(root);
+});
+
+test('PHP forwarding without arguments does not define a shell procedure', t => {
+    const body = '<?php function localCheck() { return Evidence\\check(); }';
+    checkArchitecture(adapter(t, 'a.php', body), adapter(t, 'b.php', body));
+});
+
+test('one PHP call with a fixed algorithm is a computation and a namespaced alias delegates', t => {
+    const source = adapter(t, 'one.php', '<?php function fingerprint($data) { return hash("sha256", $data); }');
+    const copy = adapter(t, 'two.php', "<?php $digest = fn ($bytes) => \\hash('sha256', $bytes);");
+    assert.throws(() => checkArchitecture(source, copy), /Shared computation/);
+    checkArchitecture(source, adapter(t, 'assets.php', '<?php array_map(fn ($image) => hash("sha256", $image), $images);'));
+    const alias = '<?php function load($file) { return Evidence\\readJson($file, "missing"); }';
+    checkArchitecture(adapter(t, 'x.php', alias), adapter(t, 'y.php', alias));
+});
+
+test('PHP guards inside longer bodies remain visible to the checker', t => {
+    const source = adapter(t, 'src/guard.php', '<?php function validate(int $count): void { if ($count < 0) throw new RangeException(); }');
+    const copy = adapter(t, 'tools/check.php', '<?php function check($x): void { prepare(); if ($x < 0) {throw new RangeException();} save(); }');
+    assert.throws(() => checkArchitecture(source, copy), /Shared computation/);
+});
+
+test('short JSON evidence readers match independent of encoding and path arguments', t => {
+    const {readJson} = require('@magelens/core/shared-coverage/v1/data');
+    const copies = [
+        readJson.toString(),
+        'const read = input => JSON.parse(fs.readFileSync(input))',
+        'const {readFileSync: load} = require("node:fs"); function read(file) { return JSON.parse(load(file, "utf-8")); }',
+        'export const load = input => { const raw = fs.readFileSync(input); return JSON.parse(raw); }',
+        'const read = input => JSON.parse(fs.readFileSync(input, {encoding: "utf8"}))',
+        'exports.record = name => JSON.parse(fs.readFileSync(path.join(folder, name), "utf8"))',
+    ];
+    for (const copy of copies)
+        assert.throws(() => checkArchitecture(adapter(t, 'tools/evidence.js', copy)), /Shared computation/, copy);
+    for (const helper of ['readJson(file)', 'JSON.parse(file)', 'fs.readFileSync(file, "utf8")',
+        'JSON.parse(fs.readFileSync("settings.json"))', 'JSON.parse(fs.readFileSync(file), revive)'])
+        checkArchitecture(adapter(t, 'tools/setup.js', 'exports.read = file => ' + helper));
+});
+
 test('renamed and reformatted implementations in nested functions retain their identity', t => {
     const {viewerURL, browserReport, checkRunner} = require('@magelens/core/coverage-command/v1');
     const {suiteInterrupted} = require('@magelens/core/browser-suite/v1');
@@ -245,6 +333,13 @@ test('a Docker build cannot reuse adjacent shell commands with short arguments',
     const script = adapter(t, 'lib/setup.sh', 'composer install\nphp verify.php');
     const image = adapter(t, 'Dockerfile', 'FROM base\nRUN composer install && php verify.php');
     assert.throws(() => checkArchitecture(script, image), /Shared command sequence/);
+});
+
+test('JavaScript imports in two shell scripts are declarations, not build steps', t => {
+    const imports = 'const assert = require("node:assert/strict");\nconst fs = require("node:fs");\n';
+    const script = adapter(t, 'lib/check.sh', "node - <<'JS'\n" + imports + 'assert.ok(fs.existsSync("a"));\nJS');
+    const tool = adapter(t, 'bin/verify.sh', "node - <<'END'\n" + imports + 'assert.ok(fs.existsSync("b"));\nEND');
+    checkArchitecture(script, tool);
 });
 
 test('a copied validation step remains visible inside a larger function', t => {

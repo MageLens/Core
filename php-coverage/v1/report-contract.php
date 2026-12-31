@@ -22,15 +22,13 @@ use SebastianBergmann\CodeCoverage\Report\Html\Facade;
 
 require_once '/opt/report/vendor/autoload.php';
 require_once __DIR__ . '/index.php';
+require_once __DIR__ . '/assert-contract.php';
 require_once '/opt/pcov-tools/pcov_manifest_tools.php';
 
 /** Test only. Run with native PCOV enabled for the system temporary directory. */
 function assertReportCoverage(bool $compressed, ?callable $metadata = null, ?callable $sidecar = null): void
 {
-    $check = static function (bool $condition, string $message): void
-    {
-        if (!$condition) throw new RuntimeException($message);
-    };
+    $check = assertContract(...);
     $lineOf = static function (string $source, string $needle): int
     {
         foreach (explode("\n", $source) as $index => $line) if (str_contains($line, $needle)) return $index + 1;

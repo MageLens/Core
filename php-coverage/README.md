@@ -40,6 +40,8 @@ require_once '/opt/core/php-coverage/v1/index.php';
 $collection = new Php\Collection('/coverage', '/pcov-state');
 ```
 
+- Use `Php\validId($value)` for coverage IDs, including run, command, attempt and document IDs. Optional fields and tool names are adapter choices.
+- `Php\readJson($file)` reads a complete evidence file and decodes JSON objects as associative arrays. It throws `RuntimeException` if the file is unreadable and `JsonException` for invalid JSON. Pass an optional second argument for an adapter-specific missing-file diagnostic. Check the returned value against the expected schema and run.
 - Call `$collection->stop()` before warm-up and `$collection->start()` only after warm-up succeeds. Start reads the prepared run and writes its ID to `.active-run`.
 - For a shell entry point, require `php-coverage/v1/command.php`. It dispatches `start` and `stop` to `Collection::command`.
 - After choosing the SAPI, call `$collection->collect(Php\requestToken(), $start)`. For a CLI invocation pass the run token directly and supply the command ID as the third argument.
@@ -76,6 +78,6 @@ The reporter also accepts plain arrays of per-test PCOV maps. These must supply 
 
 Run `npm run test:php` from the repository root with Docker to exercise real PCOV exports, manifest hits, source checks, Clover and per-test coverage.
 
-For adapter tests only, load `php-coverage/v1/collection-contract.php` and call `Php\assertCollectionLifecycle($directory, $stateDirectory)` with disposable writable directories. It checks concurrent request locks, background processes, reporting, repeated stops and token rotation. It returns the last closed run ID for adapter assertions. The production entry point does not load it.
+For adapter tests only, `php-coverage/v1/assert-contract.php` provides `Php\assertContract($condition, $message)` even when PHP assertions are disabled. Load `php-coverage/v1/collection-contract.php` and call `Php\assertCollectionLifecycle($directory, $stateDirectory)` with disposable writable directories. It checks concurrent request locks, background processes, reporting, repeated stops and token rotation. It returns the last closed run ID for adapter assertions. The production entry point does not load it.
 
 Load `php-coverage/v1/report-contract.php` in the reporting image to run `Php\assertReportCoverage(compressed: false)` for raw records or `compressed: true` for compressed records and attribution. Enable PCOV for the temporary directory. Adapters may supply a `metadata($run)` callback returning extra record fields and a `sidecar($record, $run)` callback writing extra evidence.

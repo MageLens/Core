@@ -97,9 +97,7 @@ function exportRecord(string $base, string $run, array $state, array $metadata):
 
 function readMetadata(string $path, string $run): array
 {
-    $json = @file_get_contents($path);
-    if ($json === false) throw new RuntimeException('Missing PHP request metadata');
-    $metadata = json_decode($json, true, flags: JSON_THROW_ON_ERROR);
+    $metadata = readJson($path, 'Missing PHP request metadata');
     // Both adapters wrote the same fields before the version was explicit.
     if (!is_array($metadata) || (array_key_exists('phpCoverageVersion', $metadata)
         && $metadata['phpCoverageVersion'] !== RECORD_VERSION)) {
@@ -144,7 +142,12 @@ function checkRecordPairs(string $directory, array $paths, ?callable $failed = n
         // Only a named sidecar of an existing request may lack its own export.
         // Old PHP metadata can also have a dotted name and must not be skipped.
         if (preg_match('/^(.+)\.[A-Za-z][A-Za-z0-9_-]*$/D', (string) $name, $match) && isset($paths[$match[1]])) {
-            $data = json_decode(file_get_contents($path), true);
+            try {
+                $data = readJson($path);
+            } catch (\JsonException) {
+                // A malformed sidecar cannot account for the missing export.
+                $data = null;
+            }
             if (is_array($data) && !array_key_exists('phpCoverageVersion', $data) &&
                 !array_key_exists('pcov', $data)) continue;
         }

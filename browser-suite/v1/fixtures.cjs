@@ -3,6 +3,7 @@
 // License: see LICENSE in the repository root.
 
 const fs = require('node:fs');
+const {readJson} = require('../../shared-coverage/lib/data.cjs');
 const {randomUUID} = require('node:crypto');
 const {coverageCookies, disablePageTransitions} = require('./browser.cjs');
 const {installCoveragePublisher, recordCoverageSnapshot} = require('./snapshots.cjs');
@@ -35,7 +36,7 @@ async function observeApplicationErrors(context, use, expect, onFirst) {
 async function withPlaywrightCoverage(context, baseURL, use, {
     attempt, initialize, publisher, publisherOptions, receive, beforeMerge, output, onCollected, onError
 } = {}) {
-    const run = JSON.parse(fs.readFileSync('coverage/run.json', 'utf8'));
+    const run = readJson('coverage/run.json');
     if (!run.id) throw new Error('Missing coverage run identity');
     await context.addInitScript(disablePageTransitions);
     await initialize?.(run);

@@ -42,7 +42,8 @@
     "dir-glob": "3.0.1",
     "globby": "11.1.0",
     "micromatch": "4.0.8",
-    "mustache": "4.2.0"
+    "mustache": "4.2.0",
+    "php-parser": "3.7.0"
   },
   "exports": {
     "./browser-runner/v1": "./browser-runner/index.cjs",
@@ -53,6 +54,7 @@
     "./compose-project/v1/isolation.sh": "./compose-project/v1/isolation.sh",
     "./compose-project/v1/contract": "./compose-project/v1/contract.cjs",
     "./compose-project/v1/ports": "./compose-project/v1/ports.cjs",
+    "./coverage-command/v1/cli": "./coverage-command/v1/cli.cjs",
     "./coverage-command/v1/config": "./coverage-command/v1/config.cjs",
     "./coverage-command/v1/completion-contract": "./coverage-command/v1/completion-contract.cjs",
     "./coverage-command/v1/contract": "./coverage-command/v1/contract.cjs",
@@ -66,6 +68,7 @@
     "./environment-adapter/v1/warden.sh": "./environment-adapter/v1/warden.sh",
     "./environment-adapter/v1/ddev.sh": "./environment-adapter/v1/ddev.sh",
     "./istanbul-coverage/v1": "./istanbul-coverage/v1/index.cjs",
+    "./istanbul-coverage/v1/artifacts": "./istanbul-coverage/v1/artifacts.cjs",
     "./istanbul-coverage/v1/contract": "./istanbul-coverage/v1/contract.cjs",
     "./php-coverage/v1": "./php-coverage/v1/index.php",
     "./php-coverage/v1/report-contract.php": "./php-coverage/v1/report-contract.php",
@@ -75,6 +78,7 @@
     "./php-coverage/v1/enable-pcov.sh": "./php-coverage/v1/enable-pcov.sh",
     "./php-coverage/v1/install-report.sh": "./php-coverage/v1/install-report.sh",
     "./php-coverage/v1/verify.php": "./php-coverage/v1/verify.php",
+    "./php-coverage/v1/assert-contract.php": "./php-coverage/v1/assert-contract.php",
     "./php-coverage/v1/collection-contract.php": "./php-coverage/v1/collection-contract.php",
     "./shared-coverage/v1/data": "./shared-coverage/lib/data.cjs",
     "./shared-coverage/v1/format": "./shared-coverage/lib/format.cjs",

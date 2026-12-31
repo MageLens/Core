@@ -39,3 +39,5 @@ Dependabot checks the [Cypress coverage smoke project](tests/coverage/package.js
 ## Upgrade Cypress
 
 Change the exact peer in Core and update its lockfile. Review the upstream commit, build Node, Electron dictionary and source patch together. Run the upstream checks and the eleven regressions on the new binary. Remove the patch and source build when an upstream release passes them.
+
+For an isolated project probe, `launchCypress(cypress, options)` from `@magelens/core/browser-runner/v1` invokes the supplied Cypress module in headed Chrome for Testing. Managed suites use the coverage command so discovery, provenance, execution and report checks also apply.

@@ -15,10 +15,7 @@ require '/opt/report/vendor/autoload.php';
 require '/opt/pcov-tools/pcov_manifest_tools.php';
 require __DIR__ . '/../v1/collection-contract.php';
 
-function check(bool $ok, string $message): void
-{
-    if (!$ok) throw new RuntimeException($message);
-}
+use function MageLens\Core\PhpCoverage\V1\assertContract as check;
 
 function rejects(callable $action, string $message): void
 {
@@ -49,6 +46,24 @@ function checkPartialCoverage(array $scope, array $records, array $hashes, strin
 // Each test run has a disposable container.
 $root = '/tmp/coverage';
 mkdir($root);
+$id = str_repeat('0a', 16);
+check(Php\validId($id), 'A lowercase hexadecimal coverage ID must be valid');
+foreach ([null, false, 1, [], str_repeat('a', 31), str_repeat('a', 33), strtoupper($id), "$id\n", str_repeat('g', 32)] as $invalid) {
+    check(!Php\validId($invalid), 'Invalid coverage ID accepted');
+}
+$evidence = "$root/evidence.json";
+rejects(fn() => Php\readJson($evidence), 'Cannot read JSON evidence');
+file_put_contents($evidence, '{"runs":[{"id":"test"}],"attempt":null}');
+check(Php\readJson($evidence) === ['runs' => [['id' => 'test']], 'attempt' => null], 'Evidence shape changed');
+file_put_contents($evidence, 'null');
+check(Php\readJson($evidence) === null, 'A JSON null is a value');
+file_put_contents($evidence, '{');
+try {
+    Php\readJson($evidence);
+    throw new RuntimeException('Invalid JSON evidence was accepted');
+} catch (JsonException $error) {
+    check($error->getCode() === JSON_ERROR_SYNTAX, 'Lost the JSON error');
+}
 $collection = new Php\Collection($root, $root);
 rejects(fn() => $collection->command('restart'), 'Usage: collection.php start|stop');
 $hooks = "$root/hook fixtures";
@@ -223,14 +238,14 @@ $collectionCommand->command('start');
 check(is_file("$directory/.active-run"), 'Collection CLI did not start');
 $collectionCommand->command('stop');
 $reportRun($state, false);
-$summary = static fn() => json_decode(file_get_contents("$directory/php/coverage-summary.json"), true);
+$summary = static fn() => Php\readJson("$directory/php/coverage-summary.json");
 check(count($summary()['requests']) === 2 && !isset($summary()['commands']) && $summary()['total'] === 5,
     'HTTP report omitted a request or lost the zero-hit inventory');
 check(!file_exists("$directory/$deployment.current"), 'Partial discovery published an immutable manifest');
 $complete = ['scope' => [$mixed => $scope[$mixed]]] + $state;
 $prepare($complete);
 $command = str_repeat('c', 32);
-$meta = ['commandId' => $command, 'tool' => 'console'] + json_decode(file_get_contents("$records/first.json"), true);
+$meta = ['commandId' => $command, 'tool' => 'console'] + Php\readJson("$records/first.json");
 file_put_contents("$records/$command.json", json_encode($meta));
 copy("$raw/first.pcov", "$records/$command.pcov");
 rejects(fn() => $reportRun($complete, false), 'CLI record');
@@ -243,7 +258,7 @@ foreach (['clover.xml', 'merged-lines.json', 'line-coverage.json', 'index.html',
 check(str_contains(file_get_contents("$directory/php/index.html"), '../index.html#by-language'), 'Lost report link');
 check(is_file("$directory/$deployment.current"), 'Complete discovery failed to publish a manifest');
 $prepare($complete);
-$collector = static fn() => json_decode(file_get_contents("$directory/collector.json"), true);
+$collector = static fn() => Php\readJson("$directory/collector.json");
 check($collector()['manifest'] === "$directory/$deployment.pcov", 'Complete discovery did not reuse native manifest');
 rejects(fn() => $prepare($state), 'manifest does not match');
 touch("$directory/$deployment.pcov.invalid");
@@ -251,7 +266,7 @@ $prepare($complete);
 check($collector()['manifest'] === null && $collector()['manifestTarget'] !== "$directory/$deployment.pcov",
     'Invalidated generation was reused');
 
-$metadata = json_decode(file_get_contents("$raw/first.json"), true);
+$metadata = Php\readJson("$raw/first.json");
 foreach (['run' => $attempt, 'pcov' => '0.0', 'attempt' => 'bad', 'phpCoverageVersion' => 2] as $key => $value) {
     file_put_contents("$raw/first.json", json_encode([$key => $value] + $metadata));
     rejects($read, match ($key) {
@@ -310,7 +325,7 @@ foreach (glob("$raw/*") as $path) unlink($path);
 $missing = "$root/missing.pcov";
 $fallback = ['manifest' => $missing] + $reuse;
 $collect('fallback', true, $attempt, $fallback);
-$metadata = json_decode(file_get_contents("$raw/fallback.json"), true);
+$metadata = Php\readJson("$raw/fallback.json");
 check($metadata['reason'] === 'manifest-open', 'Expected a real manifest-open fallback');
 // The native reason remains authoritative even if the sidecar claims full discovery.
 file_put_contents("$raw/fallback.json", json_encode(['reason' => 'explicit-full', 'mode' => 'full'] + $metadata));

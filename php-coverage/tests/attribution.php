@@ -13,10 +13,8 @@ require '/opt/report/vendor/autoload.php';
 require '/opt/pcov-tools/pcov_manifest_tools.php';
 require __DIR__ . '/../v1/index.php';
 
-function check(bool $ok, string $message): void
-{
-    if (!$ok) throw new RuntimeException($message);
-}
+use function MageLens\Core\PhpCoverage\V1\assertContract as check;
+require_once __DIR__ . '/../v1/assert-contract.php';
 
 /** Discover every file once, then export only the requested files against the manifest. */
 function fixture(string $root, array $sources, array $visited, int $attempts): array
@@ -45,7 +43,7 @@ function fixture(string $root, array $sources, array $visited, int $attempts): a
     $state['manifest'] = "$root/manifest.pcov";
     pcov_manifest_bootstrap($state['manifest'], $id, ["$root/full.pcov"]);
     $export($visited, "$root/hits", $state);
-    $metadata = json_decode(file_get_contents("$root/hits.json"), true, flags: JSON_THROW_ON_ERROR);
+    $metadata = Php\readJson("$root/hits.json");
     check($metadata['mode'] === 'hit-only', 'Expected native manifest reuse');
     // Equal hits, distinct owners. Reuse the immutable native bytes across all attempts.
     for ($i = 0; $i < $attempts; $i++) {

@@ -66,7 +66,7 @@ final class Collection
     {
         $lock = $this->lock(LOCK_EX);
         try {
-            $run = json_decode(file_get_contents($this->directory . '/run.json'), true, flags: JSON_THROW_ON_ERROR);
+            $run = readJson($this->directory . '/run.json');
             if (!validId($run['id'] ?? null) || !is_file($this->directory . '/collector.json')) {
                 throw new RuntimeException('Prepare the run and PHP collector before starting collection');
             }
@@ -102,7 +102,7 @@ final class Collection
         $record = "$this->directory/raw/php/$token/$id";
         try {
             requireNativeExport();
-            $state = json_decode(file_get_contents("$this->directory/collector.json"), true, flags: JSON_THROW_ON_ERROR);
+            $state = readJson("$this->directory/collector.json");
             $finish = $start($token, $id);
             $initialPid = getmypid();
             \pcov\start();

@@ -455,6 +455,20 @@ execute() {
         'php /tools/collection.php stop\nphp /tools/collection.php stop\n');
 });
 
+test('runner ID checks the JSON value before shell command substitution strips newlines', t => {
+    const f = workspace(t);
+    const id = '1'.repeat(32);
+    fs.mkdirSync(path.join(f.cwd, 'node_modules/@magelens'), {recursive: true});
+    fs.symlinkSync(path.resolve(__dirname, '../..'), path.join(f.cwd, 'node_modules/@magelens/core'), 'dir');
+    fs.mkdirSync(path.join(f.cwd, 'coverage'));
+    for (const value of [id, id + '\n', null, {id}, [id]]) {
+        f.write('coverage/run.json', JSON.stringify({id: value}));
+        const result = f.run('core_run_id');
+        assert.equal(result.status, value === id ? 0 : 1, JSON.stringify(value));
+        assert.equal(result.stdout, value === id ? id + '\n' : '');
+    }
+});
+
 test('a failed or malformed runner read cannot identify a run for publication', t => {
     const f = workspace(t);
     const id = 'a'.repeat(32);

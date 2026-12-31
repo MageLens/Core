@@ -35,7 +35,7 @@ Both merge functions check the zero-hit baseline, filter paths through the optio
 
 `reportBrowser(run, options)` reads the hash-bound baseline and scope, merges the selected browser inputs and renders the three Istanbul groups. Supply `createContext` and `reports` from the installed Istanbul packages. Options include `snapshots`, `exclusions(scope)`, `adjust`, `aggregate`, `html`, `render` and `unsupported`. Use `artifactBytes(file, label)` for regular cached files and `preparedJson(file, digest, label)` to verify a prepared JSON artifact before parsing it.
 
-Use `instrumentScope(scope, {createInstrumenter, targetRoot, coverageGlobalScope, esModules, typescript})` with the installed Istanbul factory. The target must contain disposable copies of each included source. The function instruments those copies, writes `.runtime/js-baseline.json` and returns its SHA-256 digest for `prepareRun`. Use `digest(bytes)` to verify cached inputs.
+Use `instrumentScope(scope, {createInstrumenter, targetRoot, coverageGlobalScope, esModules, typescript})` with the installed Istanbul factory. The target must contain disposable copies of each included source. The function instruments those copies, writes `.runtime/js-baseline.json` and returns its SHA-256 digest for `prepareRun`. Use `digest(bytes)` to verify cached inputs. Host tools can import the same function from `@magelens/core/istanbul-coverage/v1/artifacts` without installing the reporting backends.
 
 ## Adapter tests
 

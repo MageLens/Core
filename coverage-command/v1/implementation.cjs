@@ -3,6 +3,7 @@
 // License: see LICENSE in the repository root.
 
 const functions = new Set(['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression', 'ObjectMethod', 'ClassMethod']);
+const {php} = require('./php-implementation.cjs');
 const metadata = new Set(['loc', 'extra', 'start', 'end', 'comments', 'leadingComments', 'trailingComments',
     'innerComments', 'typeAnnotation', 'returnType', 'typeParameters', 'shorthand', 'directives']);
 
@@ -74,6 +75,44 @@ function body(fn, names) {
             first.declarations[0].id.name === second.argument.name) source = first.declarations[0].init;
     }
     return normalize(source, names);
+}
+
+// Buffer coercion in JSON.parse and readFileSync's UTF-8 argument implement
+// the same read. Compare helpers that accept a path (or a path component).
+// Reading a fixed settings file or decoding a protocol message isn't one.
+function jsonFileReader(fn, readNames) {
+    let value = fn.body;
+    let temporary;
+    if (value.type === 'BlockStatement') {
+        const [first, second, more] = value.body;
+        if (more || (second ?? first)?.type !== 'ReturnStatement') return false;
+        if (second && first.type === 'VariableDeclaration' && first.declarations.length === 1)
+            temporary = first.declarations[0];
+        value = (second ?? first).argument;
+        if (temporary && value?.type === 'Identifier' && value.name === temporary.id.name) value = temporary.init;
+    }
+    if (value?.type !== 'CallExpression' || value.callee.object?.name !== 'JSON' ||
+        value.callee.property?.name !== 'parse' || value.arguments.length !== 1) return false;
+    let [input] = value.arguments;
+    if (temporary && input.type === 'Identifier' && input.name === temporary.id.name) input = temporary.init;
+    if (!input) return false;
+    if (input.type === 'CallExpression' && input.callee.property?.name === 'toString' &&
+        utf8(input.arguments[0])) input = input.callee.object;
+    if (input.type !== 'CallExpression' ||
+        !(readNames.has(input.callee.name) || input.callee.property?.name === 'readFileSync') ||
+        !utf8(input.arguments[1])) return false;
+    const names = new Set(fn.params.map(arg => arg.name).filter(Boolean));
+    let parameter = false;
+    walk(input.arguments[0], node => {
+        if (node.type === 'Identifier' && names.has(node.name)) parameter = true;
+    });
+    return parameter;
+}
+
+function utf8(encoding) {
+    if (encoding?.type === 'ObjectExpression' && encoding.properties.length === 1 &&
+        encoding.properties[0].key?.name === 'encoding') encoding = encoding.properties[0].value;
+    return !encoding || encoding.type === 'StringLiteral' && /^utf-?8$/i.test(encoding.value);
 }
 
 // Forwarding a value to an API or returning
@@ -166,10 +205,20 @@ function* embedded(source) {
 function javascript(source, result, generated = false) {
     const tree = parseJavaScript(source);
     if (!tree) {
-        if (!generated) for (const fragment of embedded(source)) javascript(fragment, result, true);
+        if (!generated) for (const fragment of embedded(source)) {
+            javascript(fragment, result, true);
+            php(fragment, result);
+        }
         return;
     }
+    const readNames = new Set(['readFileSync']);
     walk(tree.program, (node, parent) => {
+        if (node.type === 'ImportSpecifier' && node.imported.name === 'readFileSync') readNames.add(node.local.name);
+        if (node.type === 'VariableDeclarator' && node.id.type === 'ObjectPattern') {
+            for (const prop of node.id.properties)
+                if (prop.key?.name === 'readFileSync' && prop.value.name) readNames.add(prop.value.name);
+        }
+        if (functions.has(node.type) && jsonFileReader(node, readNames)) result.add('expression JSON file reader');
         if (functions.has(node.type) && implementsRule(node)) {
             const names = bindingNames(node);
             const inline = !node.id && ['CallExpression', 'OptionalCallExpression'].includes(parent?.type);
@@ -190,6 +239,7 @@ function javascript(source, result, generated = false) {
         if (!generated && (node.type === 'StringLiteral' || node.type === 'TemplateElement')) {
             const fragment = node.value.cooked ?? node.value.raw ?? node.value;
             if (/\bfunction\b|=>/.test(fragment)) javascript(fragment, result, true);
+            php(node.value.raw ?? fragment, result);
         }
     });
 }
@@ -221,10 +271,10 @@ function delegationOnly(source) {
     return tree?.program.body.every(declaration);
 }
 
-// Compare adjacent external commands. Shell directives and control
-// structures (e.g. "set -eu", "trap", "if") are not build commands.
+// Compare adjacent external commands. Shell directives, control structures
+// and variable declarations in embedded scripts are not build commands.
 function commandPairs(source, result) {
-    const syntax = /^(?:if|elif|then|else|while|for|do|done|case|esac|in|fi|return|exit|source|\.|cd|exec|set|unset|export|local|declare|trap|shift|read|break|continue)\s/;
+    const syntax = /^(?:if|elif|then|else|while|for|do|done|case|esac|in|fi|return|exit|source|\.|cd|exec|set|unset|export|local|declare|trap|shift|read|break|continue|const|let|var|import)\s/;
     let previous;
     for (const step of source.replace(/\\\r?\n/g, ' ').split(/\n|&&|;\s/)) {
         const command = step.trim().replace(/^RUN\s+/, '').replace(/\s+/g, ' ');

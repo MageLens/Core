@@ -35,7 +35,7 @@ function inventoryDigest(array $files): string
 function deploymentIdentity(string $root, array $scope, array $sources, array $inventories, array $attributes = []): array
 {
     $inventories['coverage_config'] = [
-        ...$inventories['coverage_config'], __FILE__, __DIR__ . '/collection.php', __DIR__ . '/records.php',
+        ...$inventories['coverage_config'], __FILE__, __DIR__ . '/data.php', __DIR__ . '/collection.php', __DIR__ . '/records.php',
     ];
     $deployment = [
         'application_revision' => hash_file('sha256', "$root/composer.json"),

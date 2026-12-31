@@ -41,7 +41,7 @@ function verifyInstalled() {
         fs.accessSync(executable, fs.constants.X_OK);
         const file = path.join(path.dirname(executable), 'magelens-build.json');
         assert.ok(fs.lstatSync(file).isFile(), 'Expected build metadata beside the selected executable');
-        const actual = JSON.parse(fs.readFileSync(file));
+        const actual = require('../../shared-coverage/lib/data.cjs').readJson(file);
         assert.deepEqual(actual, provenance());
         return actual;
     } catch (cause) {

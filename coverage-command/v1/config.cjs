@@ -3,6 +3,7 @@
 // License: see LICENSE in the repository root.
 
 const fs = require('node:fs');
+const {readJson} = require('../../shared-coverage/lib/data.cjs');
 const path = require('node:path');
 const {validateScopeConfig} = require('../../istanbul-coverage/v1/config.cjs');
 
@@ -63,7 +64,7 @@ function validateConfig(config) {
 }
 
 function readConfig(file = 'coverage.config.json') {
-    return validateConfig(fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {});
+    return validateConfig(fs.existsSync(file) ? readJson(file) : {});
 }
 
 function vendorRoots(source, config, {required = false} = {}) {

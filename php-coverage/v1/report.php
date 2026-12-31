@@ -43,9 +43,9 @@ function reportCoverage(callable $identity, bool $commands, bool $html = false, 
     string $sourceRoot = '/source', string $runtimeRoot = '/var/www/html'): void
 {
     (new Collection($directory, $stateDirectory))->stop();
-    $runData = json_decode(file_get_contents("$directory/run.json"), true, flags: JSON_THROW_ON_ERROR);
+    $runData = readJson("$directory/run.json");
     $run = $runData['id'];
-    $state = json_decode(file_get_contents("$directory/collector.json"), true, flags: JSON_THROW_ON_ERROR);
+    $state = readJson("$directory/collector.json");
     if (!validId($run)) throw new RuntimeException('Invalid PHP coverage run');
     $raw = "$directory/raw/php/$run";
     if ($beforeMerge) $beforeMerge($runData, $raw);

@@ -75,3 +75,41 @@ test('npm and shell select identical immutable tag and candidate archives', () =
     }
     assert.throws(() => npmPins(env,{tool:'*'}),/invalid configured version/);
 });
+
+test('host evidence tools resolve the verified package offline and clean up even on failure', t => {
+    const {cwd, run} = fixture(t);
+    const {seedHostTools} = require('@magelens/core/coverage-command/v1/contract');
+    const {file, digest} = seedHostTools(cwd, '1.0.0');
+    fs.writeFileSync(path.join(cwd, 'check.cjs'), `
+        const {createCliSuite} = require('@magelens/core/coverage-command/v1/cli');
+        const {readJson, jsonReader} = require('@magelens/core/shared-coverage/v1/data');
+        const {digest} = require('@magelens/core/istanbul-coverage/v1/artifacts');
+        const fs = require('node:fs'), assert = require('node:assert/strict');
+        assert.deepEqual(createCliSuite().tests, []);
+        assert.equal(digest('abc'), require('node:crypto').hash('sha256','abc'));
+        const read = jsonReader('.');
+        fs.writeFileSync('record', '1');
+        assert.equal(read('record'), 1);
+        fs.writeFileSync('record', '2');
+        assert.equal(read('record'), 2);
+        fs.writeFileSync('record', '{');
+        assert.throws(() => readJson('record'), SyntaxError);
+        fs.unlinkSync('record');
+        assert.throws(() => read('record'), {code: 'ENOENT'});
+        console.log(process.argv[2]);
+        process.exitCode = Number(process.argv[3]);
+    `);
+    const invoke = code => run('curl() { return 7; }; core_select_package 1.0.0 ' +
+        digest + ' "" curl; core_host_node check.cjs "two words" ' + code, {TMPDIR: cwd, NODE_PATH: ''});
+    const initial = fs.readdirSync(cwd);
+    for (const code of [0, 17]) {
+        const result = invoke(code);
+        assert.equal(result.status, code, result.stderr);
+        assert.equal(result.stdout, 'two words\n');
+        assert.deepEqual(fs.readdirSync(cwd), initial);
+    }
+    fs.writeFileSync(file, 'invalid');
+    assert.match(invoke(0).stderr, /checksum mismatch/);
+    assert.notEqual(invoke(0).status, 0);
+    assert.deepEqual(fs.readdirSync(cwd), initial);
+});

@@ -139,6 +139,18 @@ core_stage_cache() (
         cp "$CORE_LOADER_FILE" "$target/magelens/bootstrap/"
 )
 
+# Host-side CommonJS tools can use built-in-only Core modules before npm ci.
+# Keep the package out of the application and verify it on every invocation.
+core_host_node() (
+    local archive modules
+    archive=$(verified_core_archive) || return 1
+    modules=$(mktemp -d "${TMPDIR:-/tmp}/core-node.XXXXXXXX") || return 1
+    trap 'rm -rf -- "$modules"' EXIT
+    mkdir -p "$modules/@magelens/core" &&
+        tar -xzf "$archive" -C "$modules/@magelens/core" --strip-components=1 "$CORE_ARCHIVE_ROOT" &&
+        NODE_PATH="$modules" node "$@"
+)
+
 source_core() {
     local archive script file
     local -a members=()

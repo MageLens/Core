@@ -9,6 +9,7 @@ const os = require('node:os');
 const {spawnSync, execFileSync} = require('node:child_process');
 
 const {javascript, shell, delegationOnly} = require('./implementation.cjs');
+const {php, phpDelegationOnly} = require('./php-implementation.cjs');
 
 // Compare token sequences across production files, independent of comments,
 // formatting, variable renames and literal diagnostics. Keep language control
@@ -32,6 +33,7 @@ function windows(source, file = '') {
         if (names.size >= 7) result.add(key);
     }
     javascript(source, result);
+    php(source, result, file);
     shell(source, file, result);
     return result;
 }
@@ -39,7 +41,7 @@ function windows(source, file = '') {
 function productionScript(file, source) {
     if (source.includes('\0')) return false;
     return /(?:\.(?:[cm]?[jt]sx?|php|phtml|sh|bash|py)|(?:^|\/)Dockerfile)$/.test(file)
-        || /^#!|^\s*(?:function\s+|\w+\s*\(\s*\)\s*\{)|\b(?:function\s*\w*\([^)]*\)\s*\{|require\(|module\.exports|RUN\s+)|=>/m.test(source);
+        || /<\?(?:php|=)|^#!|^\s*(?:function\s+|\w+\s*\(\s*\)\s*\{)|\b(?:function\s*\w*\([^)]*\)\s*[:{]|require\(|module\.exports|RUN\s+)|=>/m.test(source);
 }
 
 const core = path.resolve(__dirname, '../..');
@@ -76,7 +78,7 @@ function checkArchitecture(...roots) {
                 /^require\(['"]@magelens\/core\/[^'"]+['"]\)\.\w+\(\);?$/.test(body) ||
                 /^source "\$\(dirname "\$0"\)\/common"\s+dc "\$@"$/.test(body);
             const copy = exact.get(body);
-            if (copy && copy.root !== root && !(scaffold && copy.scaffold) && !delegates && !delegationOnly(source))
+            if (copy && copy.root !== root && !(scaffold && copy.scaffold) && !delegates && !delegationOnly(source) && !phpDelegationOnly(source))
                 throw new Error('Duplicate implementation in ' + absolute + ' and ' + exact.get(body).absolute);
             if (body && (!copy || !scaffold)) exact.set(body, {root, absolute, scaffold});
             if (root !== core && !scaffold) {
@@ -127,13 +129,20 @@ function dependencyFixture(root) {
     return {yaml, keys, configured, select};
 }
 
-// Isolate archive failure tests without allowing network access to the first stage.
 function temporaryCheckout(t, prefix) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
     t.after(() => fs.rmSync(root, {recursive: true, force: true}));
     return root;
 }
 
+// Preserve paths in a disposable checkout, including any nested fixture directories.
+function copyFixtureFiles(source, destination, entries) {
+    for (const entry of entries) {
+        fs.cpSync(path.join(source, entry), path.join(destination, entry), {recursive: true});
+    }
+}
+
+// Isolate archive failure tests without allowing network access to the first stage.
 function seedLoader(cache) {
     const loader = fs.readFileSync(path.join(core, 'dependency-config/v1/index.sh'));
     const digest = require('node:crypto').createHash('sha512').update(loader).digest('hex');
@@ -142,15 +151,34 @@ function seedLoader(cache) {
     fs.writeFileSync(path.join(directory, digest), loader);
 }
 
+// Exercise archive-only host tools against this package without npm or network.
+// Bind the temporary archive to its own checksum, never to a release checksum.
+function seedHostTools(cache, revision) {
+    assert.match(revision, /^(?:[a-f0-9]{40}|\d+\.\d+\.\d+)$/);
+    seedLoader(cache);
+    const stage = fs.mkdtempSync(path.join(cache, 'stage-'));
+    const name = 'Core-' + revision;
+    try {
+        copyFixtureFiles(core, path.join(stage, name), ['package.json', 'shared-coverage/lib/data.cjs',
+            'istanbul-coverage/v1/artifacts.cjs', 'coverage-command/v1/cli.cjs', 'browser-suite/v1/browser.cjs',
+            'browser-suite/v1/results.cjs']);
+        const archive = execFileSync('tar', ['czf', '-', name], {cwd: stage});
+        const digest = require('node:crypto').createHash('sha512').update(archive).digest('hex');
+        const directory = path.join(cache, 'magelens/core');
+        fs.mkdirSync(directory, {recursive: true});
+        const file = path.join(directory, digest + '.tar.gz');
+        fs.writeFileSync(file, archive);
+        return {file, digest};
+    } finally { fs.rmSync(stage, {recursive: true, force: true}); }
+}
+
 // Exercise a disposable exported checkout with no installation or daemon.
 function checkAdapter(root) {
     checkArchitecture(root);
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'command contract '));
     try {
-        for (const name of ['bin', 'install.sh', 'dependencies.yaml']) {
-            const file = path.join(root, name);
-            if (fs.existsSync(file)) fs.cpSync(file, path.join(cwd, name), {recursive: true});
-        }
+        copyFixtureFiles(root, cwd, ['bin', 'install.sh', 'dependencies.yaml'].filter(name =>
+            fs.existsSync(path.join(root, name))));
         const env = {...process.env, PATH: cwd + path.delimiter + process.env.PATH};
         for (const command of ['docker', 'node', 'curl', 'wget']) {
             fs.writeFileSync(path.join(cwd, command), '#!/bin/sh\ntouch invoked\nexit 91\n', {mode: 0o755});
@@ -229,5 +257,5 @@ function assertSourcePaths(exclude, {excluded, included}) {
     for (const file of included) assert.equal(exclude(file), false, file);
 }
 
-module.exports = {dependencyFixture, temporaryCheckout, assertSourcePaths, seedLoader, checkAdapter, checkArchitecture, windows, registerWarmupTests};
+module.exports = {dependencyFixture, temporaryCheckout, copyFixtureFiles, assertSourcePaths, seedLoader, seedHostTools, checkAdapter, checkArchitecture, windows, registerWarmupTests};
 if (require.main === module) checkArchitecture(...process.argv.slice(2));
