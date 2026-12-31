@@ -33,3 +33,5 @@ Pass named collector summaries to `badges.metrics(collectors)`. Call `const save
 Use `formatRatio({covered, total})` and `writeCompactBadge(directory, name, label, metric)` for compact line and statement badges with a 90% threshold. Labels are escaped and color decisions use unrounded ratios.
 
 Once the adapter verifies its report prerequisites, `publishSummary({summary, saveBadges, order, after, message})` writes the prepared artifacts in the declared `summary-first` or `badges-first` order. The optional `after` callback runs before clearing the active run marker. Compact SVG rendering can be installed with the reporting files alone.
+
+Use `readJson(file)` or `jsonReader(directory)` from `@magelens/core/shared-coverage/v1/data` to read local evidence. Both read fresh UTF-8 bytes and throw on missing or invalid JSON.

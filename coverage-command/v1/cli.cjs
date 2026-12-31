@@ -48,8 +48,15 @@ class CommandFailure extends Error {
 
 function commandResponse(value) {
     if (typeof value === 'string') {
-        try { value = JSON.parse(value); }
+        const frame = value;
+        try { value = JSON.parse(frame); }
         catch { throw new Error('Invalid JSON from the CLI command relay'); }
+        // Replies are flat records. Parse first, then count separators outside
+        // JSON strings to catch keys silently overwritten by JSON.parse,
+        // including different escape spellings of the same key.
+        const fields = frame.match(/"(?:[^"\\]|\\.)*"|:/g)?.filter(token => token === ':').length;
+        if (!fields || fields !== Object.keys(value ?? {}).length)
+            throw new Error('Invalid CLI command response');
     }
     if (Number.isInteger(value?.relayExitCode) && value.relayExitCode > 0 && value.relayExitCode <= 255)
         throw new CommandFailure('relay', value.relayExitCode);
@@ -63,7 +70,7 @@ function commandResponse(value) {
 // A CLI suite owns its Node process. Only a natural exit after all attempts,
 // pending commands and the transport close can attest to completion.
 async function runCli({suite, specs, openRelay, projectPath = file => file, startAttempt, finishAttempt, directory = 'coverage'}) {
-    const {id: run} = JSON.parse(fs.readFileSync(path.join(directory, 'run.json'), 'utf8'));
+    const {id: run} = require('../../shared-coverage/lib/data.cjs').readJson(path.join(directory, 'run.json'));
     const output = path.join(directory, 'cli-results.json');
     fs.rmSync(output, {force: true});
     const report = {schema: 1, runner: 'cli', run, commands: 0, tests: []};
@@ -78,8 +85,12 @@ async function runCli({suite, specs, openRelay, projectPath = file => file, star
         // Preserve the first failure even when a test caught the rejected
         // promise or closing the broken relay produces a secondary error.
         failure ??= {error, stage, exitCode};
+        // Exit listeners can themselves issue commands or throw after the
+        // normal confirmation. Revoke the evidence in the same synchronous turn.
+        if (report.nativeExitCode !== undefined) persist();
     }
     process.on('unhandledRejection', error => fail(error, 'async'));
+    process.on('uncaughtExceptionMonitor', error => fail(error, 'process'));
     process.once('beforeExit', () => { drained = true; });
     process.once('exit', code => {
         if (code || !drained || !finished) fail(new Error('CLI process did not complete'), 'process', code || 2);
@@ -90,13 +101,17 @@ async function runCli({suite, specs, openRelay, projectPath = file => file, star
             if (report.nativeExitCode === undefined)
                 fail(new Error('CLI suite did not execute a CLI command'), 'suite', 1);
         }
+        persist();
+    });
+    function persist() {
         if (failure) {
+            delete report.nativeExitCode;
             report.status = interruptedExit(failure.exitCode) ? 'interrupted' : 'infrastructure';
             report.infrastructureError = {stage: failure.stage, exitCode: failure.exitCode};
             process.exitCode = failure.exitCode;
         } else process.exitCode = report.nativeExitCode;
         fs.writeFileSync(output, JSON.stringify(report, null, 2) + '\n');
-    });
+    }
 
     const attempts = new AsyncLocalStorage();
     let relay, pending = Promise.resolve();

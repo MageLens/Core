@@ -144,7 +144,8 @@ test('expression helpers in generated files are inspected without executing them
 });
 
 for (const [moduleName, names] of [
-    ['browser-suite/v1', ['suiteInterrupted']],
+    ['browser-suite/v1', ['suiteInterrupted', 'suiteCompleted']],
+    ['shared-coverage/v1', ['versionReportData', 'link']],
     ['coverage-command/v1', ['viewerURL', 'checkRunner', 'browserReport']]
 ]) {
     const api = '@magelens/core/' + moduleName;

@@ -66,7 +66,7 @@ function checkRebuild(report, root = process.cwd()) {
 }
 
 function checkGroups({loaded, unvisited, library, root = process.cwd()}) {
-    const read = file => JSON.parse(fs.readFileSync(path.join(root, file)));
+    const read = require('../../shared-coverage/lib/data.cjs').jsonReader(root);
     const {groups} = read('coverage/javascript-summary.json');
     for (const [group, inventory, expected] of [
         ['all', [loaded, unvisited, library], [[7, 9], [2, 3], [2, 4]]],

@@ -125,3 +125,19 @@ test('source pages preserve original lines, path links and explicit native round
     assert.deepEqual(view.breadcrumbs.map(entry => entry.href), ['../home', 'list.html', 'list.html#x%20y', 'list.html#x%20y%2Fsub']);
     assert.match(view.body, /66\.66%/);
 });
+
+test('the evidence reader observes replacements and rejects malformed or missing records', t => {
+    const {jsonReader} = require('@magelens/core/shared-coverage/v1/data');
+    const {temporaryCheckout} = require('@magelens/core/coverage-command/v1/contract');
+    const fs = require('node:fs');
+    const directory = temporaryCheckout(t, 'records-');
+    const read = jsonReader(directory);
+    const file = 'run.json';
+    assert.throws(() => read(file), {code: 'ENOENT'});
+    for (const id of ['one', 'two']) {
+        fs.writeFileSync(require('node:path').join(directory, file), JSON.stringify({id}));
+        assert.equal(read(file).id, id);
+    }
+    fs.writeFileSync(require('node:path').join(directory, file), '{');
+    assert.throws(() => read(file), SyntaxError);
+});

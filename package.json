@@ -76,6 +76,7 @@
     "./php-coverage/v1/install-report.sh": "./php-coverage/v1/install-report.sh",
     "./php-coverage/v1/verify.php": "./php-coverage/v1/verify.php",
     "./php-coverage/v1/collection-contract.php": "./php-coverage/v1/collection-contract.php",
+    "./shared-coverage/v1/data": "./shared-coverage/lib/data.cjs",
     "./shared-coverage/v1/format": "./shared-coverage/lib/format.cjs",
     "./shared-coverage/v1": "./shared-coverage/lib/index.cjs",
     "./browser-runner": "./browser-runner/index.cjs",

@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
-const {parse} = require('@babel/parser');
 const functions = new Set(['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression', 'ObjectMethod', 'ClassMethod']);
 const metadata = new Set(['loc', 'extra', 'start', 'end', 'comments', 'leadingComments', 'trailingComments',
     'innerComments', 'typeAnnotation', 'returnType', 'typeParameters', 'shorthand', 'directives']);
@@ -77,7 +76,7 @@ function body(fn, names) {
     return normalize(source, names);
 }
 
-// Forwarding a value (possibly through nested calls) or returning
+// Forwarding a value to an API or returning
 // declarative configuration doesn't express a rule. Inspect the arguments
 // too, e.g. a Boolean() call can enclose a substantial predicate.
 function logic(node) {
@@ -93,13 +92,19 @@ function logic(node) {
             return logic(node.expression);
         case 'CallExpression':
         case 'OptionalCallExpression':
-            return logic(node.callee) || node.arguments.some(logic);
+            return ['ArrayExpression', 'StringLiteral', 'ObjectExpression'].includes(node.callee.object?.type) ||
+                logic(node.callee) || node.arguments.some(arg => logic(arg) ||
+                    // Distinguish a helper transforming a call's result from
+                    // forwarding simple API arguments between namespaces.
+                    arg.type === 'CallExpression' && (node.callee.type === 'Identifier' ||
+                        arg.callee.type === 'Identifier' || arg.arguments.some(input => input.type === 'CallExpression')));
         case 'MemberExpression':
         case 'OptionalMemberExpression':
             return (node.object.type === 'CallExpression' && node.object.callee.name !== 'require') ||
                 logic(node.object) || node.computed && logic(node.property);
         case 'ObjectExpression':
-            return node.properties.some(prop => prop.computed || prop.value?.type === 'CallExpression' || logic(prop.value ?? prop.argument));
+            return node.properties.length > 1 && node.properties.some(prop => prop.type === 'SpreadElement') ||
+                node.properties.some(prop => prop.computed || prop.value?.type === 'CallExpression' || logic(prop.value ?? prop.argument));
         case 'ArrayExpression':
             return node.elements.some(logic);
         case 'TemplateLiteral':
@@ -128,6 +133,9 @@ function implementsRule(fn) {
 }
 
 function parseJavaScript(source) {
+    // Bootstrap and fixture APIs also work with the verified source archive
+    // alone. The architecture check requires the locked parser installation.
+    const {parse} = require('@babel/parser');
     try {
         return parse(source, {sourceType: 'unambiguous', plugins: ['jsx', 'typescript'], errorRecovery: true,
             allowAwaitOutsideFunction: true, allowReturnOutsideFunction: true, attachComment: false});

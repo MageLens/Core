@@ -32,7 +32,7 @@ function* completionCases(runner) {
             yield {report: {...sample, status}, code: failed, eligible: status === sample.status};
         }
         for (const change of [{interrupted: true}, {failures: 1}, {infrastructureError: 'transport'},
-            {runner: 'other'}, {schema: 3}, {signal: 'SIGTERM'}, {message: 'incomplete collection'},
+            {runner: 'other'}, {schema: 3}, {exitCode: 125}, {interrupted: 0}, {signal: 'SIGTERM'}, {message: 'incomplete collection'},
             {tests: [{status: sample.tests[0].status}]}, {tests: [{...sample.tests[0], title: 10}]},
             {tests: [{...sample.tests[0], status: 'timedOut'}]},
             {totalFailed: 1 - failed}, {tests: [{status: failed ? 'passed' : 'failed'}]}]) {

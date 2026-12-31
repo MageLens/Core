@@ -96,3 +96,32 @@ test('missing native process status is a failure even if an exit signal was lost
     for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGKILL', 137]])
         assert.equal(api.childExitCode(1, signal), code);
 });
+
+test('Cypress cannot discard interrupted specs or contradictory process status', () => {
+    const raw = suiteReport('current', 'cypress', ['failed']);
+    const spec = {spec: {relative: 'shop.js'}, tests: [{title: ['example'], state: 'failed'}]};
+    raw.runs = [spec];
+    for (const change of [{interrupted: true}, {signal: 'SIGTERM'}, {error: 'crash'}, {infrastructureError: 'worker'}]) {
+        for (const details of [{...raw, ...change}, {...raw, runs: [{...spec, ...change}]}]) {
+            const report = suite.cypressResults('current', details);
+            assert.notEqual(suite.completionStatus('cypress', report, 1), 'failed', JSON.stringify(change));
+        }
+    }
+    for (const [exitCode, nativeExitCode] of [[1, 124], [125, 1], [1, null], [1, 0]]) {
+        const report = suite.cypressResults('current', {...raw, exitCode, nativeExitCode});
+        assert.notEqual(suite.completionStatus('cypress', report, 1), 'failed');
+        if (nativeExitCode >= 124) assert.equal(report.nativeExitCode, nativeExitCode);
+    }
+});
+
+test('a current run cannot use a legacy inventory or select a different runner while reporting', t => {
+    const root = require('@magelens/core/coverage-command/v1/contract').temporaryCheckout(t, 'inventory-');
+    const file = path.join(root, 'selection');
+    const results = suiteReport('current', 'cypress', ['failed']);
+    fs.writeFileSync(file, JSON.stringify({schema: 1, runner: 'cypress', specs: results.specs.map(spec => spec.path)}));
+    const publish = fields => api.reportOutcome({id: 'current', ...fields}, 'cypress', results,
+        {run: 'current', cypress: 1}, {file, executionCount: () => 1});
+    assert.equal(publish({}).failed, 1);
+    assert.throws(() => publish({runner: 'playwright'}), /runner/);
+    assert.throws(() => publish({executionSchema: 1}), /selection/);
+});

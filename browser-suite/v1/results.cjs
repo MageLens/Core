@@ -18,11 +18,16 @@ function cypressResults(run, result) {
     };
     // Cypress resolves its module API with a run, not a process exit. Do
     // not count a spec-level launch failure as an ordinary assertion.
-    if (runs.some(item => item.error != null) || result.error != null || result.infrastructureError != null)
+    const stages = [result, ...runs];
+    if (stages.some(item => item.error != null || item.infrastructureError != null))
         report.infrastructureError = 'Cypress could not complete a spec';
-    if (result.signal != null) report.signal = result.signal;
-    if (Object.hasOwn(result, 'exitCode')) report.nativeExitCode = result.exitCode;
-    else if (Object.hasOwn(result, 'nativeExitCode')) report.nativeExitCode = result.nativeExitCode;
+    const signal = stages.find(item => item.signal != null);
+    if (signal) report.signal = signal.signal;
+    if (stages.some(item => item.interrupted || item.status === 'interrupted')) report.interrupted = true;
+    const codes = ['nativeExitCode', 'exitCode'].filter(key => Object.hasOwn(result, key)).map(key => result[key]);
+    if (new Set(codes).size > 1) report.infrastructureError = 'Conflicting Cypress process statuses';
+    if (codes.length) report.nativeExitCode = codes.find(code => interruptedExit(code)) ??
+        codes.find(code => Number.isInteger(code) && code > 1) ?? codes[0];
     else report.nativeExitCode = completedExitCode('cypress', report);
     return report;
 }
@@ -156,6 +161,8 @@ function executedTests(outcome) {
 // Map only native *completed* results onto the two wrapper outcomes.
 // Inventory and test detail checks are performed by resultError.
 function completedExitCode(runner, report, {legacy = false} = {}) {
+    if (Object.hasOwn(report, 'exitCode') && report.exitCode !== report.nativeExitCode) return;
+    if (Object.hasOwn(report, 'interrupted') && report.interrupted !== false) return;
     if (report.runner !== runner && !(legacy && runner === 'cli' && report.runner === undefined)) return;
     if (report.schema !== 1 && !(legacy && runner === 'cli' && report.schema === undefined)) return;
     if (suiteInterrupted(report) || report.signal != null || report.infrastructureError != null ||

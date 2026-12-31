@@ -18,7 +18,7 @@ const {readConfig, checkRunner, discoverSpecs, playwrightSelection, discoverForC
     writeSelection, expectedSpecs, selectionOutcome} = require('./index.cjs');
 
 const configPath = runner => path.resolve(runner + '.config.cjs');
-const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
+const {readJson: read} = require('../../shared-coverage/lib/data.cjs');
 const write = (file, value) => fs.writeFileSync(file, JSON.stringify(value, null, 2));
 const resultPath = (runner, directory = 'coverage') => path.join(directory, runner + '-results.json');
 const planPath = (directory = 'coverage') => path.join(directory, 'playwright-selection.json');
@@ -136,6 +136,7 @@ function preparedSelection(file, run, results, {requireSpecs = false} = {}) {
 function recordedOutcome(file, run, results) {
     // Archived raw report inputs predate prepared selections. They cannot launch a runner.
     const bound = hasPreparedSelection(run);
+    if (!bound && Object.hasOwn(run, 'executionSchema')) throw new Error('Missing prepared selection');
     const selection = bound ? preparedSelection(file, run, results) : readSelection(file, run.runner);
     if (!bound && ('id' in selection || 'digest' in selection)) throw new Error('Missing prepared selection');
     return selectionOutcome(selection, results, selectionOptions(selection, run.id));
@@ -145,6 +146,8 @@ function recordedOutcome(file, run, results) {
 function reportOutcome(run, runner, results, exits, {file, executionCount} = {}) {
     const name = runner === 'cli' ? 'CLI' : runner === 'playwright' ? 'Playwright' : 'Cypress';
     if (!run.id || results.run !== run.id || exits.run !== run.id) throw new Error('Suite results belong to another run');
+    if (runner !== 'cli' && Object.hasOwn(run, 'runner') && run.runner !== runner)
+        throw new Error('Unexpected browser runner for the current run');
     const outcome = runner === 'cli' ? suite.testOutcome(results, {requireDetails: true})
         : recordedOutcome(file, {...run, runner}, results);
     const code = exits[runner];

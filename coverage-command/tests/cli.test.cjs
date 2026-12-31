@@ -45,6 +45,8 @@ for (const [label, exchange, status = 2] of [
     ['disconnect', 'throw Error("relay disconnected");'],
     ['missing', 'return undefined;'],
     ['malformed', 'return "corrupt private-content";'],
+    ['conflicting code', `return '{"code":125,"code":0,"stderr":"","stdout":""}';`],
+    ['duplicate escaped field', `return '{"code":0,"stderr":"","stdout":"first","\\\\u0073tdout":""}';`],
     ['missing stdout', "return {code: 0, stderr: ''};"],
     ['missing stderr', "return {code: 0, stdout: ''};"],
     ['invalid output', 'return {...ok, stdout: false};'],
@@ -132,5 +134,45 @@ test('a genuine synchronous assertion and a pending transport failure retain bot
     assert.equal(report.status, 'infrastructure');
     assert.match(child.stderr, /test failed/);
     assert.match(child.stderr, /relay broke/);
+    assert.throws(publish);
+});
+
+for (const event of ['beforeExit', 'exit']) {
+    for (const failed of [false, true]) {
+        test(`CLI command in ${event} invalidates ${failed ? 'failed' : 'passing'} tests`, t => {
+            const {child, report, publish} = execute(t, `test('late', async () => {
+                await invoke(['list']);
+                process.once('${event}', () => invoke(['late']).catch(() => {}));
+                ${failed ? "throw Error('assertion')" : ''}
+            });`, 'return ok;');
+            assert.equal(child.status, 2, child.stderr);
+            assert.equal(report.totalFailed, Number(failed));
+            assert.equal(report.infrastructureError.stage, 'late');
+            assert.throws(publish);
+        });
+    }
+}
+
+test('a late exit handler installed while draining revokes already confirmed evidence', t => {
+    const {child, report, publish} = execute(t, `test('late', async () => {
+        await invoke(['list']);
+        process.once('beforeExit', () => process.once('exit', () => invoke(['late']).catch(() => {})));
+        throw Error('assertion');
+    });`, 'return ok;');
+    assert.equal(child.status, 2, child.stderr);
+    assert.equal(report.infrastructureError.stage, 'late');
+    assert.equal(report.nativeExitCode, undefined);
+    assert.throws(publish);
+});
+
+test('uncaught exit errors cannot leave an eligible test failure behind', t => {
+    const {child, report, publish} = execute(t, `test('assertion', () => {
+        process.once('exit', () => { throw Error('teardown'); });
+        throw Error('assertion');
+    });`, 'return ok;');
+    assert.notEqual(child.status, 0);
+    assert.match(child.stderr, /teardown/);
+    assert.equal(report.infrastructureError.stage, 'process');
+    assert.equal(report.nativeExitCode, undefined);
     assert.throws(publish);
 });

@@ -76,7 +76,7 @@ function instrumentScope(scope, {createInstrumenter, targetRoot, sourceRoot = 's
 // Playwright's out.json is a generated aggregate. An explicit (even empty)
 // snapshot list restricts collection to the attempts accepted by the platform.
 function* browserInputs(runner, {directory = '.nyc_output', snapshots} = {}) {
-    const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
+    const {readJson: read} = require('../../shared-coverage/lib/data.cjs');
     if (runner === 'cypress') {
         const file = path.join(directory, 'out.json');
         if (fs.existsSync(file)) yield read(file);
