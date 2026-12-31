@@ -113,6 +113,22 @@ for (const runner of ['playwright', 'cypress', 'cli']) {
     });
 }
 
+test('Playwright runner errors cannot hide behind an ordinary assertion failure', t => {
+    const {write, run, execute} = workspace(t);
+    write('playwright.config.cjs', "module.exports={workers:1,globalTeardown:'./teardown.cjs'}");
+    write('teardown.cjs', "module.exports=async()=>{throw Error('cleanup failed')}");
+    write('example.spec.js', "require('playwright/test').test('failure',()=>{throw Error('assertion')})");
+    run("api.discoverSuite('playwright','selection')");
+    const result = execute([], 1);
+    assert.match(result.stderr, /cleanup failed/);
+    run(`const report=require('./playwright-results.json'),assert=require('node:assert/strict');
+        assert.equal(report.totalFailed,1);
+        assert.equal(report.nativeExitCode,1);
+        assert.ok(report.infrastructureError);
+        assert.throws(()=>api.reportOutcome({id:report.run,selectionId:report.run},'playwright',
+            report,{run:report.run,playwright:1},{file:'selection',executionCount:()=>1}),/infrastructure/);`);
+});
+
 test('Playwright only evaluates selected project members and preserves grep and grepInvert', t => {
     const {cwd, run, write, execute} = workspace(t);
     write('playwright.config.cjs', `module.exports = {workers:1, projects:[
@@ -512,4 +528,28 @@ test('result files use adapter rendering only after every output is valid', t =>
     writeResultBadges(options, cwd);
     assert.equal(fs.readFileSync(path.join(cwd, 'badges/cypress.svg'), 'utf8'), '1');
     assert.equal(fs.readFileSync(path.join(cwd, 'badges/lines.svg'), 'utf8'), 'lines25');
+});
+
+test('Cypress module failures preserve native status without certifying partial output', t => {
+    const {cwd, write, run} = workspace(t);
+    write('cypress.config.cjs', "module.exports = { e2e: { specPattern: 'shop.cy.js' } };");
+    write('shop.cy.js');
+    run("api.discoverSuite('cypress','selection')");
+    const output = path.join(cwd, 'cypress-results.json');
+    const {suiteReport, unexpectedExits} = require('@magelens/core/coverage-command/v1/completion-contract');
+    const result = suiteReport('current', 'cypress', ['failed'], 'shop.cy.js');
+    result.runs = [{spec: {relative: 'shop.cy.js'}, tests: [{title: ['example'], state: 'failed'}]}];
+    for (const exitCode of [1, ...unexpectedExits]) {
+        for (const rejected of [false, true]) {
+            run(`const load = name => name === 'cypress' ? {async run() {
+                require('node:fs').writeFileSync('cypress-results.json', '{"nativeExitCode":1}');
+                const raw = ${JSON.stringify({...result, nativeExitCode: exitCode})};
+                if (${rejected}) throw Object.assign(Error('native failure'), {exitCode: raw.nativeExitCode});
+                return raw;
+            }} : {verifyInstalled() {}};
+            api.runBrowser('cypress', {native:true, directory:'.', selection:'selection', load});`, exitCode);
+            if (rejected) assert.equal(fs.existsSync(output), false);
+            else assert.equal(JSON.parse(fs.readFileSync(output)).nativeExitCode, exitCode);
+        }
+    }
 });

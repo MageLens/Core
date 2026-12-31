@@ -34,7 +34,7 @@ function prepareRun({runner = 'cypress', scope, javascriptBaselineHash, metadata
         throw new Error('Invalid prepared JavaScript scope or baseline');
     const collectors = ['php', ...extraCollectors];
     if (collectors.some(name => !/^[a-z][a-z0-9_-]*$/.test(name))) throw new Error('Invalid raw collector');
-    const run = {...metadata, id: newCoverageId(), runner, startedAt: new Date().toISOString(), javascriptBaselineHash};
+    const run = {...metadata, executionSchema: 1, id: newCoverageId(), runner, startedAt: new Date().toISOString(), javascriptBaselineHash};
     const scopeBytes = JSON.stringify({run: run.id, ...scope}, null, 2);
     run.javascriptScopeHash = digest(scopeBytes);
     const descriptor = JSON.stringify(run, null, 2);

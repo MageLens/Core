@@ -87,11 +87,19 @@ function reporter({annotation, publicationError, directory = 'coverage', runId} 
                     {schema: 1, runner: 'playwright', run: this.run(), specs, projects: this.projects});
             }
         }
+        onError(error) {
+            // Global setup, teardown and worker failures do not necessarily
+            // belong to a test. Keep their diagnostics out of public results.
+            this.infrastructureError = 'Uncaught Playwright runner error';
+            console.error(error.stack || error.message);
+        }
         onEnd(result) {
             const tests = this.tests || [];
             const report = suite.playwrightResults(this.run(), result.status, tests, {annotation, useOutcome: true});
             report.projects = this.projects;
             report.message = publicationError?.(tests);
+            if (this.infrastructureError || report.message)
+                report.infrastructureError = this.infrastructureError || 'Incomplete test collection';
             if (report.message && report.status === 'passed') report.status = 'failed';
             write(resultPath('playwright', directory), report);
             if (report.message) {
@@ -107,6 +115,8 @@ function requireRun(results, run) {
 }
 
 function hasPreparedSelection(run) {
+    if (Object.hasOwn(run, 'executionSchema') && run.executionSchema !== 1)
+        throw new Error('Unsupported execution schema');
     return Object.hasOwn(run, 'selectionId') || Object.hasOwn(run, 'selection');
 }
 
@@ -131,26 +141,17 @@ function recordedOutcome(file, run, results) {
     return selectionOutcome(selection, results, selectionOptions(selection, run.id));
 }
 
-// An unbound archive can predate native exit evidence. A prepared Playwright
-// run must have reached both the reporter and the parent process.
-function nativeExitMatches(runner, results, code, prepared) {
-    if (runner === 'playwright' && code !== Number(results.totalFailed > 0)) return false;
-    if (Object.hasOwn(results, 'nativeExitCode')) return results.nativeExitCode === code;
-    return runner !== 'playwright' || !prepared;
-}
-
 // A report may include failing tests. An interrupted or inconsistent suite cannot be published.
 function reportOutcome(run, runner, results, exits, {file, executionCount} = {}) {
     const name = runner === 'cli' ? 'CLI' : runner === 'playwright' ? 'Playwright' : 'Cypress';
     if (!run.id || results.run !== run.id || exits.run !== run.id) throw new Error('Suite results belong to another run');
     const outcome = runner === 'cli' ? suite.testOutcome(results, {requireDetails: true})
         : recordedOutcome(file, {...run, runner}, results);
-    const failed = outcome.failed > 0;
     const code = exits[runner];
-    if (!suite.suiteCompleted(runner, results) || !Number.isInteger(code) || code < 0 || interruptedExit(code) ||
-        !nativeExitMatches(runner, results, code, hasPreparedSelection(run)) ||
-        (code !== 0) !== failed || (outcome.status === 'failed') !== failed) {
-        throw new Error(`The ${name} suite ended with exit status ${code} and run status ${results.status ?? 'none'} but reported ${outcome.failed} failed tests`);
+    const legacy = !hasPreparedSelection(run) && !Object.hasOwn(run, 'executionSchema');
+    const status = suite.completionStatus(runner, results, code, {legacy});
+    if (status !== outcome.status) {
+        throw new Error(`The ${name} suite ended with exit status ${code} and run status ${results.status ?? 'none'} but reported ${outcome.failed} failed tests (${status})`);
     }
     if (runner !== 'cli') {
         const executed = executionCount();
@@ -160,14 +161,26 @@ function reportOutcome(run, runner, results, exits, {file, executionCount} = {})
     return outcome;
 }
 
+// Verify the wrapper and native result before starting expensive exports.
+// Finalizers repeat this at the publication boundary with the saved evidence.
+function cliOutcome(run = read('coverage/run.json'), exits = read('coverage/suite-status.json')) {
+    const results = read(resultPath('cli'));
+    return {results, outcome: reportOutcome(run, 'cli', results, exits)};
+}
+
 function checkBrowserIdentity(results, pin) {
     assert.ok(['chrome', 'chrome-for-testing'].includes(results.browser?.name), 'Expected Chrome for Testing');
     verifyChrome(results.browser.version, pin?.version ?? null);
 }
 
-function browserReport(run, directory) {
+function reportRunner(run) {
     const runner = run.runner ?? 'cypress';
     checkRunner(runner);
+    return runner;
+}
+
+function browserReport(run, directory) {
+    const runner = reportRunner(run);
     return {runner, tests: read(resultPath(runner, directory))};
 }
 
@@ -187,11 +200,10 @@ function commandRecords(id, records, {cli, cliResults, commandTools}) {
     assert.ok(Number.isSafeInteger(commands) && commands >= 0, 'Invalid CLI command count');
     assert.ok(isRecordArray(records) && records.length === commands, 'Missing or extra current-run CLI PHP coverage');
     const seen = new Set();
-    const validId = value => typeof value === 'string' && /^[a-f0-9]{32}$/.test(value);
     for (const record of records) {
         const {commandId, tool, attempt} = record;
-        assert.ok(record.run === id && validId(commandId) && !seen.has(commandId) &&
-            (attempt == null || validId(attempt)) && !('uri' in record || 'method' in record) &&
+        assert.ok(record.run === id && suite.isCoverageId(commandId) && !seen.has(commandId) &&
+            (attempt == null || suite.isCoverageId(attempt)) && !('uri' in record || 'method' in record) &&
             typeof tool === 'string' && tool.trim() && (!commandTools || commandTools.includes(tool)),
             'Invalid, duplicate or stale CLI PHP record');
         seen.add(commandId);
@@ -213,6 +225,10 @@ function checkCollection(run, php, js, options = {}) {
     for (const metric of [php, js.total.statements, ...(options.totals ?? [])]) checkTotals(metric);
 }
 
+function checkReportDirectories(directories, directory) {
+    checkReportPages(directories.map(name => path.join(name, 'index.html')), directory);
+}
+
 function checkReportPages(files, directory = 'coverage') {
     for (const file of files) {
         const html = fs.readFileSync(path.join(directory, file), 'utf8');
@@ -224,7 +240,7 @@ function checkResults(selection, results, run, policy, directory) {
     requireRun(results, run);
     const options = selectionOptions(selection, run, directory);
     const name = selection.runner === 'cypress' ? 'Cypress' : 'Playwright';
-    if (results.runner !== selection.runner || !nativeExitMatches(selection.runner, results, 0, selection.id) ||
+    if (results.runner !== selection.runner ||
         !suite.suitePassed(results, expectedSpecs(selection, {...options, report: results}), policy))
         throw new Error('The full ' + name + ' suite did not pass. Inspect ' + resultPath(selection.runner, directory));
 }
@@ -247,17 +263,14 @@ function checkPlaywrightArgs(args = []) {
 // Node reports a null status for a signalled child. Never let a signal
 // (including one already encoded by a wrapper) look like a failed test.
 function childExitCode(status, signal) {
-    return signal ? 128 + (constants.signals[signal] ?? 0) : status ?? 1;
+    if (signal) return 128 + (constants.signals[signal] ?? 0);
+    return Number.isInteger(status) && status >= 0 && status <= 255 ? status : 2;
 }
 
-function interruptedExit(code) {
-    return code >= 128;
-}
-
-class PlaywrightExit extends Error {
-    constructor({status, signal}, directory) {
+class RunnerExit extends Error {
+    constructor(runner, {status, signal}, directory) {
         const exitCode = childExitCode(status, signal);
-        super(`Playwright failed (${signal || exitCode}). Inspect ${resultPath('playwright', directory)}`);
+        super(`${runner} failed (${signal || exitCode}). Inspect ${resultPath(runner.toLowerCase(), directory)}`);
         this.exitCode = exitCode;
         this.signal = signal;
     }
@@ -271,7 +284,7 @@ function playwright(file, selection, {env, native, directory = 'coverage', args 
             CORE_NATIVE_RESULTS: native ? path.resolve(directory) : ''}
     });
     if (result.error && !result.signal) throw result.error;
-    const failure = result.status === 0 ? null : new PlaywrightExit(result, directory);
+    const failure = result.status === 0 ? null : new RunnerExit('Playwright', result, directory);
     // Keep the native status independent of later validation. A successful
     // CLI with a failed report must not turn into a publishable failed suite
     // when checkResults makes the wrapper exit 1.
@@ -289,6 +302,26 @@ function playwright(file, selection, {env, native, directory = 'coverage', args 
     throw failure;
 }
 
+async function runCypress(id, options, output, load) {
+    load('@magelens/core/browser-runner/v1').verifyInstalled();
+    let results;
+    try {
+        results = await load('cypress').run({...options, browser: 'chrome-for-testing', headed: true});
+    } catch (error) {
+        // A rejecting module never completed, even if a plugin wrote output.
+        fs.rmSync(output, {force: true});
+        const code = error?.exitCode ?? error?.status ?? error?.code;
+        const failure = new RunnerExit('Cypress', {signal: error?.signal, status: code || 2}, path.dirname(output));
+        failure.cause = error;
+        throw failure;
+    }
+    const report = suite.cypressResults(id, results);
+    write(output, report);
+    if (report.signal != null || ![0, 1].includes(report.nativeExitCode))
+        throw new RunnerExit('Cypress', {status: report.nativeExitCode, signal: report.signal}, path.dirname(output));
+    return report;
+}
+
 async function executeSuite(runner, file, options = {}) {
     const {native, directory = 'coverage', policy, cypress = {}, run} = options;
     const selection = native ? selectedSuite(file, runner) : preparedSelection(file, {...run, runner}, undefined, policy);
@@ -303,14 +336,11 @@ async function executeSuite(runner, file, options = {}) {
         if (selection.grepSpecs) fs.rmSync(planPath(directory), {force: true});
         report = playwright(file, selection, options);
     } else {
-        loadRunner('@magelens/core/browser-runner/v1').verifyInstalled();
         process.env.CORE_PROJECT_ROOT = process.cwd();
         process.env.CORE_SELECTION_ID = selection.id;
         process.env.CORE_SELECTION = path.resolve(file);
-        const results = await loadRunner('cypress').run({...cypress, configFile: require.resolve('./cypress.config.cjs'),
-            browser: 'chrome-for-testing', headed: true});
-        report = suite.cypressResults(id, results);
-        write(output, report);
+        report = await runCypress(id, {...cypress, configFile: require.resolve('./cypress.config.cjs')},
+            output, options.load ?? loadRunner);
     }
     checkResults(selection, report, id, policy, directory);
 }
@@ -327,13 +357,10 @@ async function run(runner, {argv = process.argv.slice(2), warmup, policy, env, r
             write(output, {...report, ...warmup?.evidence?.()});
             return;
         }
-        loadRunner('@magelens/core/browser-runner/v1').verifyInstalled();
         const specPattern = ['cypress/warmup/storefront.cy.js'];
         const options = suite.cypressWarmupOptions({projectFixtures, specPattern,
             supportFile: 'cypress/support/warmup.js', screenshotsFolder: 'coverage/warmup-screenshots'});
-        const results = await loadRunner('cypress').run({...cypress, browser: 'chrome-for-testing', headed: true, ...options});
-        const report = suite.cypressResults(run.id, results);
-        write(output, report);
+        const report = await runCypress(run.id, {...cypress, ...options}, output, load);
         if (!suite.suitePassed(report, specPattern)) throw new Error('Browser warm-up did not pass. Inspect ' + output);
         return;
     }
@@ -347,9 +374,9 @@ function runBrowser(runner, options) {
     const execution = options?.native ? executeSuite(runner, options.selection, options) : run(runner, options);
     return execution.catch(error => {
         console.error(error);
-        process.exitCode = error instanceof PlaywrightExit ? error.exitCode : 1;
+        process.exitCode = error instanceof RunnerExit ? error.exitCode : 1;
     });
 }
 
-module.exports = {nativeSelection, selectedSuite, discoverSuite, executeSuite, runBrowser, childExitCode, interruptedExit, reporter, selectionOptions,
-    checkResults, checkCollection, checkReportPages, checkBrowserIdentity, reportOutcome, browserReport, writeResultBadges, preparedSelection, recordedOutcome, ...runnerConfig};
+module.exports = {nativeSelection, selectedSuite, discoverSuite, executeSuite, runBrowser, childExitCode, interruptedExit: suite.interruptedExit, reporter, selectionOptions,
+    checkResults, checkCollection, checkReportDirectories, checkReportPages, checkBrowserIdentity, reportOutcome, cliOutcome, reportRunner, browserReport, writeResultBadges, preparedSelection, recordedOutcome, ...runnerConfig};

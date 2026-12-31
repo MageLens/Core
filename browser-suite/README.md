@@ -8,7 +8,7 @@ License: see LICENSE in the repository root.
 
 Use `@magelens/core/browser-suite/v1` from Node and `@magelens/core/browser-suite/v1/browser` from browser support files.
 
-Both entry points expose `newCoverageId()` for run, attempt and snapshot identifiers. It returns 16 random bytes as 32 lowercase hexadecimal characters. The function can be serialized into a page without a module loader.
+Both entry points expose `newCoverageId()` for run, attempt and snapshot identifiers. It returns 16 random bytes as 32 lowercase hexadecimal characters. Use `isCoverageId(value)` to check a candidate without coercion. Both functions can be serialized into a page without a module loader.
 
 ## Warm-up
 
@@ -29,7 +29,7 @@ Save the report before deciding how to handle failures. Use `testOutcome(report,
 
 For results without a browser selection, `testOutcome(report, {requireDetails: true})` checks every test against the totals. Use `testOutcome(report)` for aggregate summaries. Any supplied test details are always checked.
 
-`suitePassed(report, expectedSpecs, {allowSkipped, allowPending})` requires schema 1, the exact nonempty spec inventory and a successful run. Both options default to false. Individual test states must match the totals. Cypress spec counts must add up to the test count. Playwright reports must have at least as many tests as specs. Use `matchesSpecs` for the inventory check alone and `validCounts` for aggregate totals. Callers own discovery, publication and exit policy.
+`suitePassed(report, expectedSpecs, {allowSkipped, allowPending})` requires schema 1, the exact nonempty spec inventory and a successful run. Both options default to false. Individual test states must match the totals. Cypress spec counts must add up to the test count. Playwright reports must have at least as many tests as specs. Use `matchesSpecs` for the inventory check alone and `validCounts` for aggregate totals. A reporter alone cannot confirm completion. `completionStatus(runner, report, exitCode)` checks native evidence and wrapper agreement, returning `passed` or `failed` only for completed suites with consistent details. Other classifications include `interrupted`, `timeout`, `launch-failure`, `infrastructure`, `incomplete` and `invalid`. Use `suiteCompleted(runner, report)` to inspect native completion alone. The coverage command also verifies wrapper status and inventory before publication.
 
 ## Playwright fixtures
 

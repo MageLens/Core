@@ -3,6 +3,9 @@
 # SPDX-License-Identifier: Elastic-2.0
 # License: see LICENSE in the repository root.
 
+core_say() { printf '\n==> %s\n' "$*"; }
+core_fail() { printf '\nError: %s\n' "$*" >&2; exit 1; }
+
 # The caller has pinned and verified this file independently of the archive.
 # Store only the exact text that was checked, with its single final newline.
 core_cache_loader() {

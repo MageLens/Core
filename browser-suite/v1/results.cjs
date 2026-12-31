@@ -8,13 +8,23 @@ function cypressResults(run, result) {
     const runs = result.runs ?? [];
     const {browserName, browserVersion, totalTests, totalPassed, totalFailed, totalSkipped, totalPending,
         status, message, failures} = result;
-    return {
-        schema: 1, runner: 'cypress', run, status: status ?? (runs.length && !failures ? 'finished' : 'failed'), message, failures,
+    const report = {
+        schema: 1, runner: 'cypress', run,
+        status: status === undefined ? (runs.length && !failures ? 'finished' : 'failed') : status, message, failures,
         browser: browserName && browserVersion ? {name: browserName, version: browserVersion} : null,
         totalTests, totalPassed, totalFailed, totalSkipped, totalPending,
         specs: runs.map(item => ({path: item.spec.relative, tests: item.tests.length})),
         tests: runs.flatMap(item => item.tests.map(test => ({title: test.title.at(-1), status: test.state})))
     };
+    // Cypress resolves its module API with a run, not a process exit. Do
+    // not count a spec-level launch failure as an ordinary assertion.
+    if (runs.some(item => item.error != null) || result.error != null || result.infrastructureError != null)
+        report.infrastructureError = 'Cypress could not complete a spec';
+    if (result.signal != null) report.signal = result.signal;
+    if (Object.hasOwn(result, 'exitCode')) report.nativeExitCode = result.exitCode;
+    else if (Object.hasOwn(result, 'nativeExitCode')) report.nativeExitCode = result.nativeExitCode;
+    else report.nativeExitCode = completedExitCode('cypress', report);
+    return report;
 }
 
 function playwrightState(test, useOutcome) {
@@ -143,19 +153,59 @@ function executedTests(outcome) {
     return outcome.passed + outcome.failed;
 }
 
-// A completed Cypress module run is "finished" even with failed tests.
-// Playwright reports its overall outcome. CLI collectors may omit status.
+// Map only native *completed* results onto the two wrapper outcomes.
+// Inventory and test detail checks are performed by resultError.
+function completedExitCode(runner, report, {legacy = false} = {}) {
+    if (report.runner !== runner && !(legacy && runner === 'cli' && report.runner === undefined)) return;
+    if (report.schema !== 1 && !(legacy && runner === 'cli' && report.schema === undefined)) return;
+    if (suiteInterrupted(report) || report.signal != null || report.infrastructureError != null ||
+        report.message || report.failures || report.error != null) return;
+    if (!Number.isSafeInteger(report.totalFailed) || report.totalFailed < 0) return;
+    if (!legacy) {
+        const states = runner === 'cli' ? ['passed', 'failed'] : ['passed', 'failed', 'skipped', 'pending'];
+        if (!Array.isArray(report.tests) || report.tests.some(test => typeof test?.title !== 'string' ||
+            !states.includes(test.status) || (runner === 'cli' && !test.title.trim()))) return;
+    }
+    const code = Number(report.totalFailed > 0);
+    // A module run finishes even when assertions fail. Only historical CLI
+    // reports without a prepared selection may omit the overall result.
+    if (runner === 'cypress') return report.status === 'finished' ? code : undefined;
+    if (runner === 'cli') {
+        if (legacy && report.status === undefined) return code;
+        if (!legacy && (!Number.isSafeInteger(report.commands) || report.commands < 0 ||
+            (report.totalTests === 0 ? report.commands !== 0 : !report.commands && !code))) return;
+    }
+    if ((runner === 'playwright' || runner === 'cli') && report.status === (code ? 'failed' : 'passed')) return code;
+}
+
+function completionStatus(runner, report, exitCode, {legacy = false} = {}) {
+    if (!report || typeof report !== 'object' || resultError(report, {requireDetails: true})) return 'invalid';
+    if (report.signal != null || suiteInterrupted(report) || interruptedExit(exitCode) || interruptedExit(report.nativeExitCode)) return 'interrupted';
+    const codes = [exitCode, report.nativeExitCode];
+    if (codes.includes(124)) return 'timeout';
+    if (codes.includes(126) || codes.includes(127)) return 'launch-failure';
+    if (report.infrastructureError != null || report.status === 'infrastructure' || report.failures || codes.includes(125))
+        return 'infrastructure';
+    if (exitCode !== 0 && exitCode !== 1) return 'invalid';
+    if (!Object.hasOwn(report, 'nativeExitCode')) {
+        if (!legacy) return 'incomplete';
+    } else if (report.nativeExitCode !== exitCode) return 'invalid';
+    if (completedExitCode(runner, report, {legacy}) !== exitCode) return 'invalid';
+    return exitCode === 0 ? 'passed' : 'failed';
+}
+
+function interruptedExit(code) {
+    return Number.isInteger(code) && code >= 128 && code <= 255;
+}
+
 function suiteCompleted(runner, report) {
-    if (suiteInterrupted(report) || report.failures) return false;
-    if (runner === 'cypress') return report.status === 'finished';
-    if (runner === 'cli' && report.status === undefined) return true;
-    return (runner === 'playwright' || runner === 'cli') &&
-        report.status === (report.totalFailed ? 'failed' : 'passed');
+    return ['passed', 'failed'].includes(completionStatus(runner, report, report?.nativeExitCode));
 }
 
 function suitePassed(report, expectedSpecs, {allowSkipped = false, allowPending = false} = {}) {
-    return !resultError(report, {expectedSpecs}) && report.totalTests > 0 && suiteCompleted(report.runner, report) &&
-        report.totalFailed === 0 && (allowSkipped || !report.totalSkipped) && (allowPending || !report.totalPending);
+    return !resultError(report, {expectedSpecs}) && report.totalTests > 0 &&
+        completionStatus(report.runner, report, 0) === 'passed' &&
+        (allowSkipped || !report.totalSkipped) && (allowPending || !report.totalPending);
 }
 
-module.exports = {cypressResults, playwrightResults, matchesSpecs, validCounts, testOutcome, executedTests, suiteInterrupted, suiteCompleted, suitePassed};
+module.exports = {testCounts, completedExitCode, completionStatus, interruptedExit, cypressResults, playwrightResults, matchesSpecs, validCounts, testOutcome, executedTests, suiteInterrupted, suiteCompleted, suitePassed};

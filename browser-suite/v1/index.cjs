@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
-const {newCoverageId, disablePageTransitions} = require('./browser.cjs');
+const {newCoverageId, isCoverageId, disablePageTransitions} = require('./browser.cjs');
 const timeout = 180000;
 
 function warmupPaths(fixtures) {
@@ -107,4 +107,4 @@ async function warmupPlaywright({chromium, baseURL, projectFixtures, initialize,
     return {schema: 1, runner: 'playwright', status: 'passed', browser: identity};
 }
 
-module.exports = {newCoverageId, ...require('./fixtures.cjs')(playwrightBrowser), warmupPaths, cypressWarmupOptions, playwrightBrowser, warmupPlaywright, ...require('./results.cjs')};
+module.exports = {newCoverageId, isCoverageId, ...require('./fixtures.cjs')(playwrightBrowser), warmupPaths, cypressWarmupOptions, playwrightBrowser, warmupPlaywright, ...require('./results.cjs')};

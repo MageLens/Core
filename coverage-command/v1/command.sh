@@ -596,6 +596,45 @@ core_interrupted_exit() {
     (( $1 >= 128 ))
 }
 
+core_download_with_retry() {
+    local download_attempt download_status
+    for download_attempt in 1 2 3 4; do
+        if "$@"; then return 0; else download_status=$?; fi
+        # An interrupted command must not start another download.
+        core_interrupted_exit "$download_status" && return "$download_status"
+        (( download_attempt < 4 )) || return "$download_status"
+        printf 'Download failed (status %s); retrying in %s seconds (%s/4).\n' "$download_status" "$((download_attempt * 5))" "$((download_attempt + 1))" >&2
+        sleep "$((download_attempt * 5))" || return "$?"
+    done
+}
+
+# Only wrapper exits for passing or failing tests can reach reporting.
+# Publication also requires the suite's native evidence to agree.
+_core_exit_code() {
+    [[ $1 =~ ^(0|[1-9][0-9]{0,2})$ ]] && (( $1 <= 255 ))
+}
+
+core_suite_exit() {
+    _core_exit_code "${1-}" || return 2
+    case "$1" in
+        0|1) return 0 ;;
+        *) return "$1" ;;
+    esac
+}
+
+# On a broken relay, a generic transport failure must not look like a test
+# failure. Preserve a more specific timeout, launch error or signal.
+core_relay_exit() {
+    _core_exit_code "${1-}" || return 2
+    if (( $1 >= 124 )); then return "$1"; fi
+    _core_exit_code "${2-}" || return 2
+    case "$2" in
+        0) return "$1" ;;
+        1) return 2 ;;
+        *) return "$2" ;;
+    esac
+}
+
 core_browser_commands() {
     core_validate_runner "$CORE_RUNNER" || return 1
     CORE_BROWSER_SCRIPT=bin/run-browser.cjs

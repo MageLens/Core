@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const {cypressConfig, playwrightConfig} = require('@magelens/core/coverage-command/v1');
-const {newCoverageId, installCypressCoverage, setCoverageCookies} = require('@magelens/core/browser-suite/v1/browser');
+const {newCoverageId, isCoverageId, installCypressCoverage, setCoverageCookies} = require('@magelens/core/browser-suite/v1/browser');
 const {installCoveragePublisher, recordCoverageSnapshot} = require('@magelens/core/browser-suite/v1');
 
 test('coverage identifiers work in Node and serialized browser code with shadowed global names', () => {
@@ -22,6 +22,18 @@ test('coverage identifiers work in Node and serialized browser code with shadowe
     }};
     const program = 'const crypto = null, Array = null, Uint8Array = null; (' + newCoverageId + ')()';
     assert.equal(runInNewContext(program, {crypto}), '00112233445566778899aabbccddeeff');
+});
+
+test('coverage identity checks agree in Node and serialized browser observers', () => {
+    const {runInNewContext} = require('node:vm');
+    const page = runInNewContext('(' + isCoverageId + ')');
+    assert.equal(isCoverageId, require('@magelens/core/browser-suite/v1').isCoverageId);
+    const id = 'a0'.repeat(16);
+    for (const check of [isCoverageId, page]) {
+        assert.equal(check(id), true);
+        for (const invalid of [null, undefined, [id], id.toUpperCase(), id.slice(1), id + '0', id + '\n'])
+            assert.equal(check(invalid), false);
+    }
 });
 
 test('native configurations share origin precedence and preserve adapter exclusions', t => {
@@ -74,7 +86,7 @@ test('Cypress collection records every live document, resets between tests and s
         Cypress: {config: key => key === 'baseUrl' ? 'https://site.test:1234' : false, expose: () => run,
             on(name, callback) { hooks[name] = callback; }},
         cy: {task: (...args) => tasks.push(args), setCookie: (...args) => cookies.push(args)},
-        expect: value => ({to: {match: pattern => assert.match(value, pattern)}})
+        expect: value => ({to: {equal: expected => assert.equal(value, expected)}})
     };
     for (const name of ['before', 'beforeEach', 'afterEach', 'after']) globals[name] = callback => { hooks[name] = callback; };
     Object.assign(globalThis, globals);

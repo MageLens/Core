@@ -34,8 +34,9 @@ function example(index, status, outcome, identity = browser) {
 }
 
 function playwright(second = 'passed') {
-    return playwrightResults('id', 'passed', [example(0, 'passed'), example(1, second === 'pending' ? null : second)],
+    const report = playwrightResults('id', 'passed', [example(0, 'passed'), example(1, second === 'pending' ? null : second)],
         {annotation: 'browser'});
+    return {...report, nativeExitCode: 0};
 }
 
 for (const normalize of [cypress, playwright]) {
@@ -150,6 +151,8 @@ test('Playwright attributes shared helper registrations to their enclosing file 
     });
     const report = playwrightResults('id', 'passed', cases, {annotation: 'browser'});
     assert.deepEqual(report.specs, expected.map(file => path.resolve(file)));
+    assert.equal(suitePassed(report, expected), false, "reporter alone cannot confirm the process exit");
+    report.nativeExitCode = 0;
     assert.equal(suitePassed(report, expected), true);
 });
 
@@ -161,6 +164,8 @@ test('Playwright requires consistent browser evidence from every executed retry'
     const initial = {status: 'failed', annotations: retried.annotations};
     const consistent = report(initial);
     assert.deepEqual(consistent.browser, browser);
+    assert.equal(suitePassed(consistent, expected.slice(0, 1)), false, "reporter alone cannot confirm the process exit");
+    consistent.nativeExitCode = 0;
     assert.equal(suitePassed(consistent, expected.slice(0, 1)), true);
     const other = example(0, 'failed', 'flaky', {...browser, version: 'other'}).annotations;
     for (const annotations of [undefined, [], [{type: 'browser', description: '{'}], other, [...retried.annotations, ...other]]) {
@@ -183,6 +188,8 @@ test('a later successful attempt cannot conceal an interrupted Playwright run', 
     retried.results[0].status = 'failed';
     const completed = playwrightResults('id', 'passed', [retried, example(1, 'passed', 'expected')],
         {annotation: 'browser', useOutcome: true});
+    assert.equal(suitePassed(completed, expected), false, "reporter alone cannot confirm the process exit");
+    completed.nativeExitCode = 0;
     assert.equal(suitePassed(completed, expected), true);
     assert.equal(testOutcome(completed).status, 'passed');
 });

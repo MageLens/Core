@@ -142,3 +142,113 @@ test('expression helpers in generated files are inspected without executing them
     const file = adapter(t, 'generated/checksum.bin', 'const fp = data => (createHash("sha256").update(data).digest("hex"));');
     assert.throws(() => checkArchitecture(file), /Shared computation in .*checksum\.bin/);
 });
+
+for (const [moduleName, names] of [
+    ['browser-suite/v1', ['suiteInterrupted']],
+    ['coverage-command/v1', ['viewerURL', 'checkRunner', 'browserReport']]
+]) {
+    const api = '@magelens/core/' + moduleName;
+    for (const name of names) {
+        const implementation = require(api)[name].toString();
+        test(name + ' cannot be copied into an unrelated module, but can delegate', t => {
+            const file = 'lib/moved.cjs';
+            const root = adapter(t, file, 'const label = 7;\n' + implementation + '\nexports[1] = ' + name);
+            assert.throws(() => checkArchitecture(root), /Shared computation in .*moved\.cjs/);
+            fs.writeFileSync(path.join(root, file), 'exports.delegate = (...values) => require(' +
+                JSON.stringify(api) + ').' + name + '(...values);');
+            checkArchitecture(root);
+        });
+    }
+}
+
+test('renamed and reformatted implementations in nested functions retain their identity', t => {
+    const {viewerURL, browserReport, checkRunner} = require('@magelens/core/coverage-command/v1');
+    const {suiteInterrupted} = require('@magelens/core/browser-suite/v1');
+    const copies = [
+        suiteInterrupted.toString().replace('function suiteInterrupted(report) {', 'const predicate = input => {')
+            .replaceAll('report.', 'input.').replaceAll('test => test.', 'item => /* comment */ item.'),
+        viewerURL.toString().replace('function viewerURL', 'function probe')
+            .replaceAll('environment', 'context').replaceAll('defaultPort', 'fallback').replaceAll('port', 'endpoint'),
+        browserReport.toString().replace('function browserReport(run, directory) {', 'const report = (job, dir) => {')
+            .replaceAll('reportRunner(run)', 'reportRunner(job)').replaceAll('directory', 'dir')
+            .replace('const runner =', 'let engine =')
+            .replace('{runner,', '{runner: engine,').replace('resultPath(runner,', 'resultPath(engine,'),
+        checkRunner.toString().replace('function checkRunner(runner) {', 'const validate = (runner) => {')
+            .replace("throw new Error(", "{ throw new Error(").replace(');', '); }')
+    ];
+    for (const source of copies) {
+        const root = adapter(t, 'tests/release/generator.cjs', 'function factory() {\n' + source + '\n}');
+        assert.throws(() => checkArchitecture(root), /Shared computation/, source);
+    }
+});
+
+test('a report-building return remains a computation in a longer adapter', t => {
+    const {browserReport} = require('@magelens/core/coverage-command/v1');
+    const source = browserReport.toString().replace('return {runner,', 'console.log(runner); return {runner,');
+    assert.throws(() => checkArchitecture(adapter(t, 'tools/export.js', source)), /Shared computation/);
+});
+
+test('one API call with a rule is not pure delegation', t => {
+    const a = adapter(t, 'one.js', 'export function valid(s) { return s.trim() !== ""; }');
+    const b = adapter(t, 'two.js', "exports.ok = text => text.trim() !== '';");
+    assert.throws(() => checkArchitecture(a, b), /Shared computation/);
+});
+
+test('a predicate on a parameter can encode policy in one literal argument', t => {
+    const a = adapter(t, 'validate.js', "function supported(file) { return file.endsWith('.json'); }");
+    const b = adapter(t, 'tools/build.test.cjs', 'exports.check = input => input.endsWith(".json")');
+    assert.throws(() => checkArchitecture(a, b), /Shared computation/);
+});
+
+test('JavaScript forwarding functions without arguments are not shell procedures', t => {
+    const a = adapter(t, 'task.js', 'function run(){ return core.launch(); }');
+    const b = adapter(t, 'runner.js', 'function main(){ return core.launch(); }');
+    checkArchitecture(a, b);
+});
+
+test('embedded source is scanned as data, including strings and fragments of other languages', t => {
+    const {checkRunner} = require('@magelens/core/coverage-command/v1');
+    for (const body of [
+        'write(' + JSON.stringify(checkRunner.toString()) + ')',
+        'cat > "$target" <<\'EOF\'\n' + checkRunner.toString() + '\nEOF',
+        '<script>' + checkRunner.toString() + '</script>'
+    ]) {
+        assert.throws(() => checkArchitecture(adapter(t, 'generator', body)), /Shared computation/, body);
+    }
+});
+
+test('equivalent shell helpers are rejected even with new local names and a different wrapper', t => {
+    const a = adapter(t, 'bin/one', 'valid() { local path="$1"; [[ -f "$path" && ! -L "$path" ]]; }');
+    const b = adapter(t, 'hooks.sh', 'echo initializing\nfunction check {\n local p="$1" # location\n [[ -f "$p" && ! -L "$p" ]]\n}');
+    assert.throws(() => checkArchitecture(a, b), /Shared shell procedure/);
+});
+
+test('short rules also match inline callbacks and projections returned as objects', t => {
+    const {suiteInterrupted} = require('@magelens/core/browser-suite/v1');
+    const callback = suiteInterrupted.toString().replace('function suiteInterrupted(report)', 'report =>');
+    assert.throws(() => checkArchitecture(adapter(t, 'tools/test.js', 'rows.some(' + callback + ')')), /Shared computation/);
+
+    const a = adapter(t, 'lib/state.js', 'function pick(rec){return {ok: check(rec.id),total:rec.count}}');
+    const b = adapter(t, 'nested/script.ts', 'const result = (item: Record) => ({ok: check(item.id), total: item.count});');
+    assert.throws(() => checkArchitecture(a, b), /Shared computation/);
+});
+
+test('direct JavaScript bindings and declarative options can be identical', t => {
+    const content = "const commands = require('@magelens/core/coverage-command/v1');\n" +
+        "exports.load = (...args) => commands.browserReport(...args);\n" +
+        "exports.options = {include: ['one', 'two']};";
+    checkArchitecture(adapter(t, 'one.js', content), adapter(t, 'two.js', content));
+});
+
+test('a Docker build cannot reuse adjacent shell commands with short arguments', t => {
+    const script = adapter(t, 'lib/setup.sh', 'composer install\nphp verify.php');
+    const image = adapter(t, 'Dockerfile', 'FROM base\nRUN composer install && php verify.php');
+    assert.throws(() => checkArchitecture(script, image), /Shared command sequence/);
+});
+
+test('a copied validation step remains visible inside a larger function', t => {
+    const {checkRunner} = require('@magelens/core/coverage-command/v1');
+    const guard = checkRunner.toString().split('{').slice(1).join('{').split('}')[0];
+    const source = 'function prepare(runner) { configure(runner); ' + guard + ' return initialize(runner); }';
+    assert.throws(() => checkArchitecture(adapter(t, 'tools/prepare.cjs', source)), /Shared computation/);
+});

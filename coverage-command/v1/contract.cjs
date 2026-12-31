@@ -8,81 +8,7 @@ const path = require('node:path');
 const os = require('node:os');
 const {spawnSync, execFileSync} = require('node:child_process');
 
-// Match the computation itself, independent of how a small helper is named,
-// wrapped or exported. An expression-bodied arrow and a return statement
-// have the same signature. Blocks also cover procedures with side effects.
-function computation(tokens, start, block) {
-    // Limit lookahead at each candidate in untrusted, possibly malformed files.
-    let depth = 0, end = start;
-    for (; end < tokens.length; end++) {
-        const token = tokens[end];
-        if (token === '}') break;
-        if (!block && !depth && ([';', ',', ')', ']'].includes(token) ||
-            (tokens[end - 1] === ')' && /^\w/.test(token)))) break;
-        if (end - start >= 96 || token === '{' || /^(if|for|while|switch|case|catch|trap|exit)$/.test(token)) return;
-        if (token === '(' || token === '[') depth++;
-        if (token === ')' || token === ']') depth--;
-    }
-    if (depth) return;
-    if (tokens[end - 1] === ';') end--;
-    if (block && !tokens.slice(start, end).includes(';')) return;
-    // A helper returning a single intermediate value has the same body.
-    if (block && /^(const|let|var)$/.test(tokens[start]) && tokens[start + 2] === '=' &&
-        tokens[end - 3] === ';' && tokens[end - 2] === 'return' && tokens[end - 1] === tokens[start + 1]) {
-        start += 3;
-        end -= 3;
-    }
-    while (tokens[start] === '(' && tokens[end - 1] === ')') {
-        let close = start;
-        do {
-            if (tokens[close] === '(') depth++;
-            if (tokens[close] === ')') depth--;
-        } while (++close < end && depth);
-        if (close !== end || depth) break;
-        start++;
-        end--;
-    }
-
-    // Retain API names and literal values. The same API may be imported
-    // directly or called on a module object.
-    if (tokens[start + 1] === '.' && tokens[start + 3] === '(') start += 2;
-    const names = new Map(), expression = [];
-    let calls = 0, arithmetic = 0;
-    for (let j = start; j < end; j++) {
-        const token = tokens[j];
-        if (token === '(' || token === '[') depth++;
-        if (token === ')' || token === ']') depth--;
-        if (/^[+*/%-]$/.test(token) && /^[\w)\]]/.test(tokens[j - 1]) && /^[\w(]/.test(tokens[j + 1])) arithmetic++;
-        if (/^['"]/.test(token)) expression.push(JSON.stringify(token.slice(1, -1)));
-        else if (!/^[a-zA-Z_]\w*$/.test(token)) expression.push(token);
-        else if (tokens[j + 1] === '(') {
-            expression.push(token);
-            if (!depth) calls++;
-        } else if (tokens[j - 1] === '.') expression.push(token);
-        else {
-            if (!names.has(token)) names.set(token, names.size);
-            expression.push('#' + names.get(token));
-        }
-    }
-    // A single call with nested arguments is ordinary delegation.
-    if (calls >= 2 || arithmetic >= 2) return 'expression ' + expression.join(' ');
-}
-
-// Shell steps can be folded into one Docker RUN instruction, separated
-// with && or written as successive commands in a script.
-function commandPairs(source, result) {
-    let previous;
-    for (const step of source.replace(/\\\r?\n/g, ' ').split(/\n|&&/)) {
-        const command = step.trim().replace(/^RUN\s+/, '').replace(/\s+/g, ' ');
-        if (!command || command.startsWith('#')) continue;
-        if (previous && /^[\w./-]+ /.test(command) && /^[\w./-]+ /.test(previous)) {
-            const pair = previous + ' && ' + command;
-            // Require concrete options or paths, beyond the repeated two-command shape.
-            if ((pair.match(/ (?:--?[a-zA-Z]|\/\w)/g) || []).length >= 3) result.add('steps ' + pair);
-        }
-        previous = command;
-    }
-}
+const {javascript, shell, delegationOnly} = require('./implementation.cjs');
 
 // Compare token sequences across production files, independent of comments,
 // formatting, variable renames and literal diagnostics. Keep language control
@@ -105,13 +31,8 @@ function windows(source, file = '') {
         }).join(' ');
         if (names.size >= 7) result.add(key);
     }
-    for (let i = 0; i < tokens.length; i++) {
-        const block = tokens[i] === '{' && [')', '=>'].includes(tokens[i - 1]);
-        if (!block && tokens[i] !== 'return' && tokens[i] !== '=>') continue;
-        const key = computation(tokens, i + 1, block);
-        if (key) result.add(key);
-    }
-    if (/\.(?:ba)?sh$/.test(file) || /^#!.*sh|^\s*RUN\s|^\w+\s*\(\s*\)\s*\{/m.test(source)) commandPairs(source, result);
+    javascript(source, result);
+    shell(source, file, result);
     return result;
 }
 
@@ -155,7 +76,7 @@ function checkArchitecture(...roots) {
                 /^require\(['"]@magelens\/core\/[^'"]+['"]\)\.\w+\(\);?$/.test(body) ||
                 /^source "\$\(dirname "\$0"\)\/common"\s+dc "\$@"$/.test(body);
             const copy = exact.get(body);
-            if (!delegates && body && copy && copy.root !== root && !(scaffold && copy.scaffold))
+            if (copy && copy.root !== root && !(scaffold && copy.scaffold) && !delegates && !delegationOnly(source))
                 throw new Error('Duplicate implementation in ' + absolute + ' and ' + exact.get(body).absolute);
             if (body && (!copy || !scaffold)) exact.set(body, {root, absolute, scaffold});
             if (root !== core && !scaffold) {
@@ -168,17 +89,25 @@ function checkArchitecture(...roots) {
                     assert.doesNotMatch(source, /\b(?:for\s+\w+\s+in\s+"\$@"|while\s+.*\$#)/, file);
                 }
             }
-            for (const key of windows(source, file)) {
-                const previous = owners.get(key);
-                if (previous && !(scaffold && previous.scaffold)) {
+            for (const signature of windows(source, file)) {
+                // Compare fragments with self-contained implementations in
+                // either direction. A lone expression (e.g. n > 0) in two
+                // different callbacks doesn't make them the same procedure.
+                const fragment = signature.startsWith('fragment ');
+                const key = fragment ? 'expression ' + signature.slice('fragment '.length) : signature;
+                const previous = owners.get(key)?.find(other =>
+                    !(scaffold && other.scaffold) && !(fragment && other.fragment));
+                if (previous) {
                     const kind = key.startsWith('expression ') ? 'computation' :
+                        key.startsWith('shell ') ? 'shell procedure' :
                         key.startsWith('steps ') ? 'command sequence' : 'control flow';
                     throw new Error('Shared ' + kind + ' in ' + absolute + ' and ' + previous.absolute);
                 }
-                if (!scaffold || !current.has(key)) current.set(key, {absolute, scaffold});
+                if (!current.has(key)) current.set(key, []);
+                current.get(key).push({absolute, scaffold, fragment});
             }
         }
-        for (const [key, owner] of current) if (!owner.scaffold || !owners.has(key)) owners.set(key, owner);
+        for (const [key, matches] of current) owners.set(key, (owners.get(key) || []).concat(matches));
     }
     scan(core, coreSources());
     for (const root of roots) {
@@ -187,7 +116,24 @@ function checkArchitecture(...roots) {
     }
 }
 
+// Read and edit expected pins independently of the loader under test.
+// Inputs here are the committed double-quoted fixture values.
+function dependencyFixture(root) {
+    const yaml = fs.readFileSync(path.join(root, 'dependencies.yaml'), 'utf8');
+    const keys = [...yaml.matchAll(/^([A-Z][A-Z0-9_]*):/gm)].map(match => match[1]);
+    const configured = key => yaml.match(new RegExp(`^${key}: "([^"]+)"`, 'm'))[1];
+    const select = (content, values) => Object.entries(values).reduce((text, [key, value]) =>
+        text.replace(new RegExp(`^${key}:.*$`, 'm'), `${key}: "${value}"`), content);
+    return {yaml, keys, configured, select};
+}
+
 // Isolate archive failure tests without allowing network access to the first stage.
+function temporaryCheckout(t, prefix) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+    t.after(() => fs.rmSync(root, {recursive: true, force: true}));
+    return root;
+}
+
 function seedLoader(cache) {
     const loader = fs.readFileSync(path.join(core, 'dependency-config/v1/index.sh'));
     const digest = require('node:crypto').createHash('sha512').update(loader).digest('hex');
@@ -283,5 +229,5 @@ function assertSourcePaths(exclude, {excluded, included}) {
     for (const file of included) assert.equal(exclude(file), false, file);
 }
 
-module.exports = {assertSourcePaths, seedLoader, checkAdapter, checkArchitecture, windows, registerWarmupTests};
+module.exports = {dependencyFixture, temporaryCheckout, assertSourcePaths, seedLoader, checkAdapter, checkArchitecture, windows, registerWarmupTests};
 if (require.main === module) checkArchitecture(...process.argv.slice(2));

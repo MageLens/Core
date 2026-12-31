@@ -10,6 +10,11 @@ function newCoverageId() {
     return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
+// Also runs inside serialized document observers, without a module loader.
+function isCoverageId(value) {
+    return typeof value === 'string' && /^[a-f0-9]{32}$/.test(value);
+}
+
 // Playwright serializes this function for each new document. Keep it self-contained.
 function disablePageTransitions(win = window) {
     const sheet = new win.CSSStyleSheet();
@@ -116,7 +121,7 @@ function coverageCookies(baseURL, run, attempt, policy) {
 
 function setCoverageCookies(attempt) {
     const run = Cypress.expose('coverageRun');
-    expect(run, 'current PHP collection token').to.match(/^[a-f0-9]{32}$/);
+    expect(isCoverageId(run), 'current PHP collection token').to.equal(true);
     // Avoid intercepting multipart bodies: header mutation can corrupt binary uploads.
     let result;
     for (const {name, value, ...options} of coverageCookies(Cypress.config('baseUrl'), run, attempt, {sameSite: 'lax'})) {
@@ -147,4 +152,4 @@ function installCypressCoverage({attempt, onSnapshot} = {}) {
     after(() => cy.task('coverageReport', null, {log: false, timeout: 180000}));
 }
 
-module.exports = {newCoverageId, coverageCookies, installCypressCoverage, setCoverageCookies, disablePageTransitions, pendingModules, installCypressWarmup, registerCypressWarmup, visitWarmupPages};
+module.exports = {newCoverageId, isCoverageId, coverageCookies, installCypressCoverage, setCoverageCookies, disablePageTransitions, pendingModules, installCypressWarmup, registerCypressWarmup, visitWarmupPages};

@@ -16,4 +16,9 @@ runs:
         CANDIDATES: ${{ inputs.candidates }}
         CORE_REVISION: ${{ github.action_ref }}
         TRIGGER_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
-      run: node "$GITHUB_ACTION_PATH/joint.cjs"
+      run: |
+        # Resolve the parser from the immutable action lock. Never install
+        # dependencies from, or execute code in, a candidate checkout.
+        cd "$GITHUB_ACTION_PATH/../.."
+        npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+        node "$GITHUB_ACTION_PATH/joint.cjs"

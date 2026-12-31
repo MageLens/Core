@@ -36,8 +36,20 @@ function scopeContract(createJavascriptScope, {unvisited, original, minified, ex
 
 const loadedSource = 'globalThis.probe = function(input) { if (input) return 1; return 0; }; probe(true);';
 
+// Preserve Istanbul's distinct statement counts for a function declaration
+// and an assigned expression. Exercise both true and false branches.
+const branch = 'value ? 1 : 0';
+const expression = `value => ${branch}`;
+const declaration = `function choose(value) { return ${branch}; }`;
+const branchSources = {
+    browser: `window.run = ${expression};`,
+    global: `globalThis.admin = ${expression};`,
+    declaration,
+    executed: declaration + ' choose(true);'
+};
+
 function writeGroupFixture(write, loaded, library) {
-    write('src/' + library, 'globalThis.lib = x => x ? 1 : 0; lib(false);');
+    write('src/' + library, `globalThis.lib = ${expression}; lib(false);`);
     write('coverage.config.json', JSON.stringify({javascript: {libraries: [library], requiredExecuted: [loaded]}}));
 }
 
@@ -74,4 +86,4 @@ function checkGroups({loaded, unvisited, library, root = process.cwd()}) {
     }
 }
 
-module.exports = {scopeContract, loadedSource, writeGroupFixture, browserInput, checkRebuild, checkGroups};
+module.exports = {scopeContract, loadedSource, branchSources, writeGroupFixture, browserInput, checkRebuild, checkGroups};

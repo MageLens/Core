@@ -19,9 +19,13 @@ function checkObject(value, label) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(label + ' must be an object');
 }
 
+function validRelativePath(name) {
+    return typeof name === 'string' && !/[\\:\x00-\x1f]/.test(name) &&
+        !name.split('/').some(part => !part || part === '.' || part === '..');
+}
+
 function checkPattern(pattern) {
-    if (typeof pattern !== 'string' || !pattern.trim() || pattern.startsWith('!') || /[\\\x00-\x1f:]/.test(pattern) ||
-        pattern.split('/').some(part => !part || part === '.' || part === '..') ||
+    if (!validRelativePath(pattern) || !pattern.trim() || pattern.startsWith('!') ||
         /(?:^|[/{,(|])\.\.(?:[/},)|]|$)/.test(pattern)) {
         throw new Error('Invalid checkout-relative test pattern: ' + pattern);
     }
@@ -48,7 +52,7 @@ function validateConfig(config) {
     const seen = [];
     for (const root of vendorRoots) {
         if (typeof root !== 'string' || !/^vendor\/[a-zA-Z0-9_-]+\/[a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_-]+)*$/.test(root)
-            || root.split('/').some(part => part === '.' || part === '..')
+            || !validRelativePath(root)
             || seen.some(other => other === root || other.startsWith(root + '/') || root.startsWith(other + '/'))) {
             throw new Error('Invalid or overlapping vendor coverage root: ' + root);
         }
@@ -103,4 +107,4 @@ function sourceExclusion({directories = [], script = /\.[cm]?[jt]s$/, testSuffix
     };
 }
 
-module.exports = {sourceExclusion, readConfig, validateConfig, vendorRoots, specPatterns, checkPattern, checkRunner};
+module.exports = {validRelativePath, sourceExclusion, readConfig, validateConfig, vendorRoots, specPatterns, checkPattern, checkRunner};
