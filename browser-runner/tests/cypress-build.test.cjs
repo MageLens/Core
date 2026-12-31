@@ -45,6 +45,20 @@ test('the versioned import and tag-based import share one implementation', () =>
     assert.equal(require('@magelens/core/browser-runner/v1'), require('@magelens/core/browser-runner'));
 });
 
+test('provenance hashes the exact patch bytes in a standalone source stage without npm', t => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'runner-source-'));
+    t.after(() => fs.rmSync(root, {recursive: true, force: true}));
+    for (const file of ['package.json', 'browser-runner/cypress-source', 'istanbul-coverage/v1/artifacts.cjs']) {
+        fs.cpSync(path.resolve(__dirname, '../..', file), path.join(root, file), {recursive: true});
+    }
+    const source = path.join(root, 'browser-runner/cypress-source');
+    const patch = fs.readFileSync(path.join(source, 'runner-fixes.patch'));
+    const record = JSON.parse(require('node:child_process').execFileSync(process.execPath, [path.join(source, 'provenance.cjs')], {
+        cwd: root, env: {NODE_PATH: ''}
+    }));
+    assert.equal(record.patchSha256, require('node:crypto').hash('sha256', patch));
+});
+
 test('local and CI runner validation rejects absent, stale and mismatched Cypress builds', t => {
     const {metadata, executable} = projectFixture(t);
     assert.deepEqual(verifyInstalled(), provenance());

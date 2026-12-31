@@ -28,6 +28,80 @@ function workspace(t) {
     return {cwd, write, run, execute};
 }
 
+for (const [termination, code] of [['SIGTERM', 143], ['SIGINT', 130], ['SIGKILL', 137], [143, 143], [1, 1], [0, 1]]) {
+    test(`Playwright exit ${termination} is checked after the reporter writes a completed failure`, t => {
+        const {cwd, run, write} = workspace(t);
+        fs.mkdirSync(path.join(cwd, 'coverage'));
+        write('playwright.config.cjs', "module.exports={testMatch:'**/*.spec.js'}");
+        write('selected.spec.js');
+        run("api.discoverSuite('playwright','selection')");
+        const selection = JSON.parse(fs.readFileSync(path.join(cwd, 'selection')));
+        const current = {id: 'current', runner: 'playwright', selectionId: selection.id};
+        write('coverage/run.json', JSON.stringify(current));
+        const failed = {schema: 1, runner: 'playwright', run: current.id, status: 'failed',
+            specs: selection.specs, projects: selection.projects, totalTests: 1, totalPassed: 0,
+            totalFailed: 1, totalSkipped: 0, totalPending: 0, tests: [{title: 'one', status: 'failed'}]};
+        write('cli.cjs', `require('node:fs').writeFileSync('coverage/playwright-results.json', ${JSON.stringify(JSON.stringify(failed))});
+            const termination = ${JSON.stringify(termination)};
+            if (typeof termination === 'number') process.exit(termination);
+            process.kill(process.pid, termination);`);
+        const load = "load:{resolve:()=>require.resolve('./cli.cjs')}";
+        const launch = run(`api.runBrowser('playwright',{argv:['--selection','selection'],${load}})`, code);
+        if (typeof termination === 'string') assert.match(launch.stderr, new RegExp(termination));
+        run(`const fs=require('node:fs'), read=file=>JSON.parse(fs.readFileSync(file));
+            const publish=()=>api.reportOutcome(read('coverage/run.json'),'playwright',read('coverage/playwright-results.json'),
+                {run:'current',playwright:${launch.status}},{file:'selection',executionCount:()=>1});
+            ${termination === 1 ? "require('node:assert').equal(publish().failed,1)" : "require('node:assert').throws(publish,/exit status/)"}`);
+        if (typeof termination === 'string') {
+            run(`require('node:assert').rejects(api.executeSuite('playwright','selection',{native:true,${load}}),
+                {signal:'${termination}',exitCode:${code}})`);
+        }
+        run(`api.runBrowser('playwright',{native:true,selection:'selection',${load}})`, code);
+    });
+}
+
+test('an unfinished reporter cannot replace a Playwright signal with a read error', t => {
+    const {write, run} = workspace(t);
+    write('playwright.config.cjs', "module.exports={testMatch:'**/*.spec.js'}");
+    write('selected.spec.js');
+    run("api.discoverSuite('playwright','selection')");
+    for (const before of ['', "require('node:fs').writeFileSync('playwright-results.json', '{');"]) {
+        write('cli.cjs', before + "process.kill(process.pid,'SIGTERM')");
+        const child = run(`api.runBrowser('playwright',{native:true,selection:'selection',directory:'.',
+            load:{resolve:()=>require.resolve('./cli.cjs')}})`, 143);
+        assert.match(child.stderr, /SIGTERM/);
+    }
+});
+
+for (const runner of ['playwright', 'cypress', 'cli']) {
+    test(`${runner} publication checks its declared completion status against test outcomes`, t => {
+        const {cwd, write} = workspace(t);
+        const {reportOutcome} = require(api);
+        const file = path.join(cwd, 'selection');
+        write('selection', JSON.stringify({schema: 1, runner, specs: ['a.js']}));
+        for (const failed of [0, 1]) {
+            const results = {schema: 1, run: 'current', runner,
+                specs: runner === 'cypress' ? [{path: 'a.js', tests: 1}] : ['a.js'],
+                totalTests: 1, totalPassed: 1 - failed, totalFailed: failed, totalPending: 0, totalSkipped: 0,
+                tests: [{title: 'one', status: failed ? 'failed' : 'passed'}]};
+            const expected = runner === 'cypress' ? 'finished' : failed ? 'failed' : 'passed';
+            for (const status of [undefined, null, 'passed', 'failed', 'finished', 'timedout', 'interrupted']) {
+                const publish = () => reportOutcome({id: 'current'}, runner, {...results, status},
+                    {run: 'current', [runner]: failed}, {file, executionCount: () => 1});
+                if (status === expected || (runner === 'cli' && status === undefined))
+                    assert.equal(publish().failed, failed);
+                else assert.throws(publish, /exit status/, `${status} with ${failed} failures`);
+                if (runner === 'playwright' && status === expected) {
+                    for (const nativeExitCode of [1 - failed, 143, null, '1']) {
+                        assert.throws(() => reportOutcome({id: 'current'}, runner, {...results, status, nativeExitCode},
+                            {run: 'current', [runner]: failed}, {file, executionCount: () => 1}), /exit status/);
+                    }
+                }
+            }
+        }
+    });
+}
+
 test('Playwright only evaluates selected project members and preserves grep and grepInvert', t => {
     const {cwd, run, write, execute} = workspace(t);
     write('playwright.config.cjs', `module.exports = {workers:1, projects:[

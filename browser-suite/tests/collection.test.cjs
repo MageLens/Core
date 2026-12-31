@@ -8,8 +8,21 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const {cypressConfig, playwrightConfig} = require('@magelens/core/coverage-command/v1');
-const {installCypressCoverage, setCoverageCookies} = require('@magelens/core/browser-suite/v1/browser');
+const {newCoverageId, installCypressCoverage, setCoverageCookies} = require('@magelens/core/browser-suite/v1/browser');
 const {installCoveragePublisher, recordCoverageSnapshot} = require('@magelens/core/browser-suite/v1');
+
+test('coverage identifiers work in Node and serialized browser code with shadowed global names', () => {
+    const {runInNewContext} = require('node:vm');
+    const first = newCoverageId();
+    assert.match(first, /^[a-f0-9]{32}$/);
+    assert.notEqual(newCoverageId(), first);
+    const crypto = {getRandomValues(bytes) {
+        assert.equal(bytes.length, 16);
+        return bytes.map((_, i) => i * 17);
+    }};
+    const program = 'const crypto = null, Array = null, Uint8Array = null; (' + newCoverageId + ')()';
+    assert.equal(runInNewContext(program, {crypto}), '00112233445566778899aabbccddeeff');
+});
 
 test('native configurations share origin precedence and preserve adapter exclusions', t => {
     const origin = 'https://store.test';

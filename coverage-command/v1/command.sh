@@ -591,6 +591,11 @@ core_run_id() {
     printf '%s\n' "$id"
 }
 
+# A signal exit is never a completed suite, even if a reporter already ran.
+core_interrupted_exit() {
+    (( $1 >= 128 ))
+}
+
 core_browser_commands() {
     core_validate_runner "$CORE_RUNNER" || return 1
     CORE_BROWSER_SCRIPT=bin/run-browser.cjs

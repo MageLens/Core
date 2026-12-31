@@ -143,11 +143,19 @@ function executedTests(outcome) {
     return outcome.passed + outcome.failed;
 }
 
+// A completed Cypress module run is "finished" even with failed tests.
+// Playwright reports its overall outcome. CLI collectors may omit status.
+function suiteCompleted(runner, report) {
+    if (suiteInterrupted(report) || report.failures) return false;
+    if (runner === 'cypress') return report.status === 'finished';
+    if (runner === 'cli' && report.status === undefined) return true;
+    return (runner === 'playwright' || runner === 'cli') &&
+        report.status === (report.totalFailed ? 'failed' : 'passed');
+}
+
 function suitePassed(report, expectedSpecs, {allowSkipped = false, allowPending = false} = {}) {
-    const success = report.runner === 'cypress' ? 'finished' : 'passed';
-    return !resultError(report, {expectedSpecs}) && report.totalTests > 0 && !suiteInterrupted(report) &&
-        report.status === success && !report.failures &&
+    return !resultError(report, {expectedSpecs}) && report.totalTests > 0 && suiteCompleted(report.runner, report) &&
         report.totalFailed === 0 && (allowSkipped || !report.totalSkipped) && (allowPending || !report.totalPending);
 }
 
-module.exports = {cypressResults, playwrightResults, matchesSpecs, validCounts, testOutcome, executedTests, suiteInterrupted, suitePassed};
+module.exports = {cypressResults, playwrightResults, matchesSpecs, validCounts, testOutcome, executedTests, suiteInterrupted, suiteCompleted, suitePassed};

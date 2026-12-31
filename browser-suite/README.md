@@ -8,6 +8,8 @@ License: see LICENSE in the repository root.
 
 Use `@magelens/core/browser-suite/v1` from Node and `@magelens/core/browser-suite/v1/browser` from browser support files.
 
+Both entry points expose `newCoverageId()` for run, attempt and snapshot identifiers. It returns 16 random bytes as 32 lowercase hexadecimal characters. The function can be serialized into a page without a module loader.
+
 ## Warm-up
 
 Run warm-up before starting collection. `warmupPaths(fixtures)` visits the root first and deduplicates each fixture's optional `warmupPaths` array in order. Only origin-relative paths starting with one slash are accepted.

@@ -2,6 +2,14 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
+// Also serialized into observed scripts. Resolve built-ins in the page realm
+// even when application modules declare local crypto or Array bindings.
+function newCoverageId() {
+    const {Array, crypto, Uint8Array} = globalThis;
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
 // Playwright serializes this function for each new document. Keep it self-contained.
 function disablePageTransitions(win = window) {
     const sheet = new win.CSSStyleSheet();
@@ -139,4 +147,4 @@ function installCypressCoverage({attempt, onSnapshot} = {}) {
     after(() => cy.task('coverageReport', null, {log: false, timeout: 180000}));
 }
 
-module.exports = {coverageCookies, installCypressCoverage, setCoverageCookies, disablePageTransitions, pendingModules, installCypressWarmup, registerCypressWarmup, visitWarmupPages};
+module.exports = {newCoverageId, coverageCookies, installCypressCoverage, setCoverageCookies, disablePageTransitions, pendingModules, installCypressWarmup, registerCypressWarmup, visitWarmupPages};

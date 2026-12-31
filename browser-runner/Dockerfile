@@ -6,6 +6,7 @@ ARG RUNNER_IMAGE
 ARG PLAYWRIGHT_RUNNER_IMAGE
 FROM node:24.24.0-bookworm AS cypress-source
 COPY --chmod=0644 .runtime/core/package.json /core/
+COPY --chmod=0644 .runtime/core/istanbul-coverage/v1/artifacts.cjs /core/istanbul-coverage/v1/
 COPY --chmod=0755 .runtime/core/browser-runner/cypress-source/ /core/browser-runner/cypress-source/
 RUN bash /core/browser-runner/cypress-source/build.sh
 

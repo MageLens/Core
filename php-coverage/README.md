@@ -17,16 +17,17 @@ In an image with PHP development headers, curl, a compiler, make and Composer, u
 ```sh
 tools="$core/php-coverage/v1"
 sh "$tools/build-pcov.sh" /opt/pcov
-echo 'extension=/opt/pcov/pcov.so' > "$PHP_INI_DIR/conf.d/pcov.ini"
-mkdir -p /opt/report
-cp "$tools/composer.json" "$tools/composer.lock" /opt/report/
-composer install --working-dir=/opt/report --no-dev --no-plugins --no-scripts --prefer-dist
-php "$tools/verify.php" /opt/report/vendor/autoload.php
+sh "$tools/enable-pcov.sh" /opt/pcov
+sh "$tools/install-report.sh" /opt/report
 ```
 
-The build script verifies the archive before extraction. It outputs the extension, license and matching manifest tools under `/opt/pcov`. Set `PHP_BIN`, `PHPIZE` and `PHP_CONFIG` when the target PHP uses versioned commands. Load `/opt/pcov/tools/pcov_manifest_tools.php` in reporters that use native records. For request-local collection on unmodified sources, pass the same directory for both roots to `reportData`. The lock includes the mbstring polyfill for PHP images without the extension.
+The build script verifies the archive before extraction. It outputs the extension, license and matching manifest tools under `/opt/pcov`. Use `enable-pcov.sh` with official PHP images. For packaged PHP installations, configure the extension with the distribution's module tools instead. Set `PHP_BIN`, `PHPIZE` and `PHP_CONFIG` when the target PHP uses versioned commands. Load `/opt/pcov/tools/pcov_manifest_tools.php` in reporters that use native records. For request-local collection on unmodified sources, pass the same directory for both roots to `reportData`. The lock includes the mbstring polyfill for PHP images without the extension.
 
-For a separate Composer build stage, follow the [tested Dockerfile](tests/Dockerfile). Run `verify.php` against the loaded extension and report autoloader in the target image. Upgrade by editing only Core's manifest, updating the archive checksum when PCOV changes and regenerating the lock with the new extension loaded. When the default report CSS changes, replace the body of `shared-coverage/assets/php-code-coverage.css` with the generated `_css/style.css`, preserving the copyright header and license.
+The installer copies the manifest and lock, validates and installs the locked tools without plugins or scripts and checks the loaded extension and report package. Pass a Composer command after the output directory if it is not named `composer`. For example, `PHP_BIN=php8.4 sh "$tools/install-report.sh" /opt/report php8.4 /usr/local/bin/composer` uses that PHP runtime for installation and verification. Set `PCOV_TOOLS` to the record reader directory to check that the loaded module can export and read a hit before installation.
+
+For a separate Composer build stage only, use `sh "$tools/install-report.sh" /opt/report --build-stage`. This defers the PCOV requirement until the target image. Copy the report directory into that image and run `php "$tools/verify.php" /opt/report/vendor/autoload.php` with PCOV loaded as in the [tested Dockerfile](tests/Dockerfile).
+
+Upgrade by editing only Core's manifest, updating the archive checksum when PCOV changes and regenerating the lock with the new extension loaded. When the default report CSS changes, replace the body of `shared-coverage/assets/php-code-coverage.css` with the generated `_css/style.css`, preserving the copyright header and license.
 
 ## Collection
 

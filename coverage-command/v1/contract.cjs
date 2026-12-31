@@ -8,10 +8,86 @@ const path = require('node:path');
 const os = require('node:os');
 const {spawnSync, execFileSync} = require('node:child_process');
 
+// Match the computation itself, independent of how a small helper is named,
+// wrapped or exported. An expression-bodied arrow and a return statement
+// have the same signature. Blocks also cover procedures with side effects.
+function computation(tokens, start, block) {
+    // Limit lookahead at each candidate in untrusted, possibly malformed files.
+    let depth = 0, end = start;
+    for (; end < tokens.length; end++) {
+        const token = tokens[end];
+        if (token === '}') break;
+        if (!block && !depth && ([';', ',', ')', ']'].includes(token) ||
+            (tokens[end - 1] === ')' && /^\w/.test(token)))) break;
+        if (end - start >= 96 || token === '{' || /^(if|for|while|switch|case|catch|trap|exit)$/.test(token)) return;
+        if (token === '(' || token === '[') depth++;
+        if (token === ')' || token === ']') depth--;
+    }
+    if (depth) return;
+    if (tokens[end - 1] === ';') end--;
+    if (block && !tokens.slice(start, end).includes(';')) return;
+    // A helper returning a single intermediate value has the same body.
+    if (block && /^(const|let|var)$/.test(tokens[start]) && tokens[start + 2] === '=' &&
+        tokens[end - 3] === ';' && tokens[end - 2] === 'return' && tokens[end - 1] === tokens[start + 1]) {
+        start += 3;
+        end -= 3;
+    }
+    while (tokens[start] === '(' && tokens[end - 1] === ')') {
+        let close = start;
+        do {
+            if (tokens[close] === '(') depth++;
+            if (tokens[close] === ')') depth--;
+        } while (++close < end && depth);
+        if (close !== end || depth) break;
+        start++;
+        end--;
+    }
+
+    // Retain API names and literal values. The same API may be imported
+    // directly or called on a module object.
+    if (tokens[start + 1] === '.' && tokens[start + 3] === '(') start += 2;
+    const names = new Map(), expression = [];
+    let calls = 0, arithmetic = 0;
+    for (let j = start; j < end; j++) {
+        const token = tokens[j];
+        if (token === '(' || token === '[') depth++;
+        if (token === ')' || token === ']') depth--;
+        if (/^[+*/%-]$/.test(token) && /^[\w)\]]/.test(tokens[j - 1]) && /^[\w(]/.test(tokens[j + 1])) arithmetic++;
+        if (/^['"]/.test(token)) expression.push(JSON.stringify(token.slice(1, -1)));
+        else if (!/^[a-zA-Z_]\w*$/.test(token)) expression.push(token);
+        else if (tokens[j + 1] === '(') {
+            expression.push(token);
+            if (!depth) calls++;
+        } else if (tokens[j - 1] === '.') expression.push(token);
+        else {
+            if (!names.has(token)) names.set(token, names.size);
+            expression.push('#' + names.get(token));
+        }
+    }
+    // A single call with nested arguments is ordinary delegation.
+    if (calls >= 2 || arithmetic >= 2) return 'expression ' + expression.join(' ');
+}
+
+// Shell steps can be folded into one Docker RUN instruction, separated
+// with && or written as successive commands in a script.
+function commandPairs(source, result) {
+    let previous;
+    for (const step of source.replace(/\\\r?\n/g, ' ').split(/\n|&&/)) {
+        const command = step.trim().replace(/^RUN\s+/, '').replace(/\s+/g, ' ');
+        if (!command || command.startsWith('#')) continue;
+        if (previous && /^[\w./-]+ /.test(command) && /^[\w./-]+ /.test(previous)) {
+            const pair = previous + ' && ' + command;
+            // Require concrete options or paths, beyond the repeated two-command shape.
+            if ((pair.match(/ (?:--?[a-zA-Z]|\/\w)/g) || []).length >= 3) result.add('steps ' + pair);
+        }
+        previous = command;
+    }
+}
+
 // Compare token sequences across production files, independent of comments,
 // formatting, variable renames and literal diagnostics. Keep language control
 // flow and API operations so ordinary imports and delegation are not clones.
-function windows(source) {
+function windows(source, file = '') {
     // Tokenize strings before removing comments, so quoted URLs and shell
     // parameter expansion do not eat the following implementation.
     const all = source.match(/"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\/\*[^]*?\*\/|\/\/[^\n]*|(?:^|[ \t])#[^\n]*|[a-zA-Z_]\w*|&&|\|\||=>|==|!=|[^\s]/gm) || [];
@@ -29,13 +105,20 @@ function windows(source) {
         }).join(' ');
         if (names.size >= 7) result.add(key);
     }
+    for (let i = 0; i < tokens.length; i++) {
+        const block = tokens[i] === '{' && [')', '=>'].includes(tokens[i - 1]);
+        if (!block && tokens[i] !== 'return' && tokens[i] !== '=>') continue;
+        const key = computation(tokens, i + 1, block);
+        if (key) result.add(key);
+    }
+    if (/\.(?:ba)?sh$/.test(file) || /^#!.*sh|^\s*RUN\s|^\w+\s*\(\s*\)\s*\{/m.test(source)) commandPairs(source, result);
     return result;
 }
 
 function productionScript(file, source) {
     if (source.includes('\0')) return false;
     return /(?:\.(?:[cm]?[jt]sx?|php|phtml|sh|bash|py)|(?:^|\/)Dockerfile)$/.test(file)
-        || /^#!|^\s*(?:function\s+|\w+\s*\(\s*\)\s*\{)|\b(?:function\s*\w*\([^)]*\)\s*\{|require\(|module\.exports|RUN\s+)|=>\s*\{/m.test(source);
+        || /^#!|^\s*(?:function\s+|\w+\s*\(\s*\)\s*\{)|\b(?:function\s*\w*\([^)]*\)\s*\{|require\(|module\.exports|RUN\s+)|=>/m.test(source);
 }
 
 const core = path.resolve(__dirname, '../..');
@@ -85,9 +168,13 @@ function checkArchitecture(...roots) {
                     assert.doesNotMatch(source, /\b(?:for\s+\w+\s+in\s+"\$@"|while\s+.*\$#)/, file);
                 }
             }
-            for (const key of windows(source)) {
+            for (const key of windows(source, file)) {
                 const previous = owners.get(key);
-                if (previous && !(scaffold && previous.scaffold)) throw new Error('Shared control flow in ' + absolute + ' and ' + previous.absolute);
+                if (previous && !(scaffold && previous.scaffold)) {
+                    const kind = key.startsWith('expression ') ? 'computation' :
+                        key.startsWith('steps ') ? 'command sequence' : 'control flow';
+                    throw new Error('Shared ' + kind + ' in ' + absolute + ' and ' + previous.absolute);
+                }
                 if (!scaffold || !current.has(key)) current.set(key, {absolute, scaffold});
             }
         }

@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const {createScope, browserInputs, mergeCounters, mergeCoverage} = require('@magelens/core/istanbul-coverage/v1');
+const {createScope, browserInputs, digest, mergeCounters, mergeCoverage} = require('@magelens/core/istanbul-coverage/v1');
 
 const sourceRoot = path.resolve('src');
 const app = path.join(sourceRoot, 'app.js');
@@ -24,6 +24,14 @@ function fixture() {
     return {runId: 'current', scope: {run: 'current', ...scope},
         baseline: {[app]: counters(app), [library]: counters(library)}, inputs: [{[app]: counters(app, 1)}]};
 }
+
+test('digest preserves exact bytes and hexadecimal SHA-256 across UTF-8 strings and buffers', () => {
+    const source = 'café\r\n\0';
+    assert.equal(digest(source), require('node:crypto').hash('sha256', source));
+    assert.equal(digest(Buffer.from(source)), digest(source));
+    const binary = Buffer.from([255, 0, 0x80]);
+    assert.equal(digest(binary), require('node:crypto').hash('sha256', binary));
+});
 
 test('scope validates the selected inventory, exclusions, replacements and required assets', () => {
     const exclude = {path: 'app.js', reason: 'duplicate', replacement: 'lib.js'};
@@ -319,7 +327,7 @@ test('browser reporting binds both prepared files, retains inputs on request and
     const write = (file, data) => {
         const bytes = JSON.stringify(data);
         fs.writeFileSync(file, bytes);
-        return require('node:crypto').createHash('sha256').update(bytes).digest('hex');
+        return digest(bytes);
     };
     const run = {id: 'current', runner: 'cypress', javascriptScopeHash: write('coverage/javascript-scope.json',scope),
         javascriptBaselineHash: write('.runtime/js-baseline.json',baseline)};

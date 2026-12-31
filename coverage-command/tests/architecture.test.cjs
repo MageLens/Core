@@ -8,6 +8,7 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const {execFileSync} = require('node:child_process');
 const {checkArchitecture} = require('../v1/contract.cjs');
+const {digest} = require('@magelens/core/istanbul-coverage/v1');
 
 function adapter(t, file, body) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anonymous adapter '));
@@ -101,4 +102,43 @@ test('a workflow helper cannot hide a generated production copy in test infrastr
     const first = adapter(t,'src/measure.cjs', graphics);
     const second = adapter(t, 'tests/release/produce.cjs', 'function build(){\n'+ graphics + '\n}');
     assert.throws(() => checkArchitecture(first,second),/Shared control flow/);
+});
+
+for (const [label, helper] of [
+    ['different exports', digest.toString()],
+    ['renamed parameter and expression body', 'const fingerprint = data => createHash("sha256") /* same */ .update(data).digest("hex")'],
+    ['a returned temporary', 'function key(data) { const fp = createHash("sha256").update(data).digest("hex"); return fp; }'],
+    ['generated wrapper', 'function wrap(){ return function inner(value){return crypto.createHash("sha256").update(value).digest("hex")} }']
+]) {
+    test('a short production implementation cannot hide behind ' + label, t => {
+        const consumer = adapter(t, 'lib/checksum.cjs', helper + '\nmodule.exports = {};');
+        assert.throws(() => checkArchitecture(consumer), /Shared computation in .*checksum\.cjs/);
+    });
+}
+
+test('short branchless calculations are checked between adapters without matching direct calls', t => {
+    const original = adapter(t, 'src/results.js', 'function percent(n, d) { return Math.floor(10000 * n / d) / 100; }');
+    const copy = adapter(t, 'generated/report.mjs', 'export const metric = (covered, all) => Math.floor(10000*covered/all)/100');
+    assert.throws(() => checkArchitecture(original, copy), /Shared computation in .*results\.js/);
+    checkArchitecture(original, adapter(t, 'bin/first.js', 'function report(n, d) { return percent(n, d); }'),
+        adapter(t, 'bin/second.js', 'const metric = (n, d) => percent(n, d)'));
+});
+
+test('Docker build steps cannot duplicate a shell installation procedure', t => {
+    const install = 'composer install --no-dev --no-plugins --no-scripts --prefer-dist --no-interaction --no-progress';
+    const verify = 'php /opt/tools/verify.php /opt/report/vendor/autoload.php';
+    const script = adapter(t, 'tools/build.sh', '#!/bin/sh\nset -e\n' + install + '\n' + verify);
+    const image = adapter(t, 'bin/runner.Dockerfile', 'FROM base\nRUN ' + install + ' \\\n    && ' + verify);
+    assert.throws(() => checkArchitecture(script, image), /Shared command sequence in .*build\.sh/);
+});
+
+test('short side effects without a return statement cannot hide in generated helpers', t => {
+    const source = adapter(t, 'build.cjs', 'function stage(source, file) { fs.copyFileSync(source, file); fs.chmodSync(file, 0o444); }');
+    const copy = adapter(t, 'generated/build.inc', 'export const install = (input, out) => { fs.copyFileSync(input,out); /* mode */ fs.chmodSync(out,0o444) }');
+    assert.throws(() => checkArchitecture(source, copy), /Shared computation in .*build\.cjs/);
+});
+
+test('expression helpers in generated files are inspected without executing them', t => {
+    const file = adapter(t, 'generated/checksum.bin', 'const fp = data => (createHash("sha256").update(data).digest("hex"));');
+    assert.throws(() => checkArchitecture(file), /Shared computation in .*checksum\.bin/);
 });
