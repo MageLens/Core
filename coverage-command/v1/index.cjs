@@ -9,7 +9,7 @@ const {sync: expandDirectories} = require('dir-glob');
 const {braceExpand, makeRe} = require('micromatch');
 const {sync: matchSpecs} = require('globby');
 const {testOutcome} = require('../../browser-suite/v1/index.cjs');
-const {readConfig, validateConfig, vendorRoots, specPatterns, checkPattern, checkRunner} = require('./config.cjs');
+const {readConfig, validateConfig, composerPackageRoots, vendorRoots, specPatterns, checkPattern, checkRunner} = require('./config.cjs');
 
 const specExtensions = ['js', 'ts', 'jsx', 'tsx', 'cjs', 'cts', 'cjsx', 'ctsx', 'mjs', 'mts', 'mjsx', 'mtsx'];
 
@@ -300,7 +300,8 @@ function selectionOutcome(selection, report, {root = process.cwd(), run, plan} =
     return testOutcome({...report, specs: executed}, {expectedSpecs: expected.map(absolute)});
 }
 
-module.exports = {readConfig, validateConfig, vendorRoots, specPatterns, checkRunner, discoverSpecs, playwrightSpecMatch, playwrightSelection,
+module.exports = {readConfig, validateConfig, composerPackageRoots, vendorRoots, specPatterns, checkRunner,
+    discoverSpecs, playwrightSpecMatch, playwrightSelection,
     NoSpecsError, readSelection, writeSelection, discoverForCommand, expectedSpecs, selectionOutcome};
 
 Object.assign(module.exports, require('./execution.cjs'), require('./prepare.cjs'), require('./cli.cjs'));

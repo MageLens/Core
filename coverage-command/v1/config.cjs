@@ -40,6 +40,20 @@ function checkPattern(pattern) {
     if (stack.length) throw new Error('Invalid test glob: ' + pattern);
 }
 
+// Package lists select whole Composer packages. Explicit filesystem roots can
+// also name mixed-case directories and subdirectories within a package.
+function composerPackageRoots(value = '') {
+    if (typeof value !== 'string') throw new Error('Expected comma-separated Composer package names');
+    const packages = new Set(value.split(',').filter(Boolean));
+    return [...packages].map(name => {
+        const parts = name.split('/');
+        if (parts.length !== 2 || !parts.every(part => /^[a-z0-9][a-z0-9_.-]*$/.test(part))) {
+            throw new Error('Invalid Composer package name: ' + name);
+        }
+        return 'vendor/' + name;
+    });
+}
+
 function validateConfig(config) {
     checkObject(config, 'Coverage configuration');
     const {tests = {}, vendorRoots = [], javascript = {}} = config;
@@ -52,8 +66,7 @@ function validateConfig(config) {
     if (!Array.isArray(vendorRoots)) throw new Error('vendorRoots must be an array');
     const seen = [];
     for (const root of vendorRoots) {
-        if (typeof root !== 'string' || !/^vendor\/[a-zA-Z0-9_-]+\/[a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_-]+)*$/.test(root)
-            || !validRelativePath(root)
+        if (!validRelativePath(root) || !/^vendor\/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*\/[a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_-]+)*$/.test(root)
             || seen.some(other => other === root || other.startsWith(root + '/') || root.startsWith(other + '/'))) {
             throw new Error('Invalid or overlapping vendor coverage root: ' + root);
         }
@@ -108,4 +121,5 @@ function sourceExclusion({directories = [], script = /\.[cm]?[jt]s$/, testSuffix
     };
 }
 
-module.exports = {validRelativePath, sourceExclusion, readConfig, validateConfig, vendorRoots, specPatterns, checkPattern, checkRunner};
+module.exports = {validRelativePath, sourceExclusion, readConfig, validateConfig, composerPackageRoots, vendorRoots,
+    specPatterns, checkPattern, checkRunner};

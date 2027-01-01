@@ -139,6 +139,8 @@ For isolated shell tests only, source `coverage-command/v1/runner-stub.sh` after
 
 Use `checkAdapter(root)` from `@magelens/core/coverage-command/v1/contract` to test standalone help, bootstrap integrity and argument handling without Docker.
 
+Use `composerPackageRoots(value)` to convert a comma-separated list such as `shop.example/cart,org/module` to `vendorRoots`. Each lowercase name must identify a whole package. Empty entries and repeats are ignored. Explicit roots may also select subdirectories such as `vendor/shop.example/cart/src`.
+
 Pass `{required: true}` as the third argument of `vendorRoots` to reject absent configured directories. Otherwise only existing roots are included.
 
 The optional fifth argument `allow-demo` of `core_select_installation` permits an explicit `--demo` request for a consistent managed application at the same physical checkout. Use this only with an adapter that checks database eligibility before applying the demo. Repairs never change the installation kind.

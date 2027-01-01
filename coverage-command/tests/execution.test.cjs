@@ -184,6 +184,7 @@ test('Playwright rejects matching symlinks even alongside real tests and respect
         {testMatch:'**/*.spec.js', testIgnore:'**/ignored.spec.js'},
         {default:false, testMatch:'**/*.helper.js'}]};`);
     write('target.js', "throw Error('must never import tests')");
+    write('playwright-results.json', 'previous');
     const link = name => fs.symlinkSync('target.js', path.join(cwd, name));
     link('ignored.spec.js');
     link('extra.helper.js');
@@ -193,6 +194,7 @@ test('Playwright rejects matching symlinks even alongside real tests and respect
         if (mixed) write('valid.spec.js');
         assert.match(discover(1).stderr, /Symlinked.*linked\.spec\.js/);
         assert.ok(!fs.existsSync(path.join(cwd, 'selection')));
+        assert.equal(fs.readFileSync(path.join(cwd, 'playwright-results.json'), 'utf8'), 'previous');
     }
     fs.unlinkSync(path.join(cwd, 'linked.spec.js'));
     discover(0);
