@@ -167,6 +167,38 @@ test('Playwright only evaluates selected project members and preserves grep and 
     assert.match(run("api.executeSuite('playwright','selection',{native:true,directory:'.'})", 1).stderr, /ENOENT/);
 });
 
+test('Playwright lists the original root and adapter globs or their explicit replacements', t => {
+    const {cwd, write, run} = workspace(t);
+    write('playwright.config.cjs', `module.exports = {testDir: '.', testMatch:
+        require(process.env.API).playwrightSpecMatch({defaults:['app/**/*.spec.ts', 'plugins/*/tests']})};`);
+    const discover = () => run("api.discoverSuite('playwright','selection')", 3).stdout;
+    assert.equal(discover(), 'No Playwright tests available. Searched: playwright/e2e/**/*.spec.{js,ts}, app/**/*.spec.ts, plugins/*/tests\n');
+    write('coverage.config.json', JSON.stringify({tests: {playwright: ['custom/**/*.check.js']}}));
+    assert.equal(discover(), 'No Playwright tests available. Searched: custom/**/*.check.js\n');
+    assert.ok(!fs.existsSync(path.join(cwd, 'selection')));
+});
+
+test('Playwright rejects matching symlinks even alongside real tests and respects project exclusions', t => {
+    const {cwd, write, run} = workspace(t);
+    write('playwright.config.cjs', `module.exports = {testDir: '.', projects: [
+        {testMatch:'**/*.spec.js', testIgnore:'**/ignored.spec.js'},
+        {default:false, testMatch:'**/*.helper.js'}]};`);
+    write('target.js', "throw Error('must never import tests')");
+    const link = name => fs.symlinkSync('target.js', path.join(cwd, name));
+    link('ignored.spec.js');
+    link('extra.helper.js');
+    link('linked.spec.js');
+    const discover = code => run("api.discoverSuite('playwright','selection')", code);
+    for (const mixed of [false, true]) {
+        if (mixed) write('valid.spec.js');
+        assert.match(discover(1).stderr, /Symlinked.*linked\.spec\.js/);
+        assert.ok(!fs.existsSync(path.join(cwd, 'selection')));
+    }
+    fs.unlinkSync(path.join(cwd, 'linked.spec.js'));
+    discover(0);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(cwd, 'selection'))).specs, ['valid.spec.js']);
+});
+
 test('Playwright discovery exits 3 before mutation when only opt-in tests exist', t => {
     const {cwd, write, run} = workspace(t);
     write('playwright.config.cjs', `module.exports={projects:[
@@ -174,7 +206,7 @@ test('Playwright discovery exits 3 before mutation when only opt-in tests exist'
     write('extra.spec.js', "throw Error('must never import opt-in tests');");
     write('playwright-results.json', 'previous');
     const result = run("api.discoverSuite('playwright','selection')", 3);
-    assert.match(result.stdout, /No Playwright tests/);
+    assert.equal(result.stdout, 'No Playwright tests available. Searched: **/absent.spec.js\n');
     assert.equal(fs.existsSync(path.join(cwd, 'selection')), false);
     assert.equal(fs.readFileSync(path.join(cwd, 'playwright-results.json'), 'utf8'), 'previous');
 });

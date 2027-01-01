@@ -83,6 +83,9 @@ function discoverSpecs(runner, {root = process.cwd(), config = {}, defaults, pat
     return {schema: 1, runner, specs};
 }
 
+// Keep the original search paths available after directory and brace expansion.
+const playwrightGlobs = new WeakMap();
+
 // Playwright implicitly prefixes string globs with **/. Anchor patterns to
 // the checkout so copies under fixture directories cannot join the suite.
 function playwrightSpecMatch({root = process.cwd(), config, defaults} = {}) {
@@ -90,12 +93,39 @@ function playwrightSpecMatch({root = process.cwd(), config, defaults} = {}) {
     const prefix = (base + path.sep).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const patterns = specPatterns('playwright', {config, defaults});
     // Match fast-glob's brace expansion before compiling globs, including padded ranges.
-    const expanded = expandSpecDirectories(patterns, base)
-        .flatMap(pattern => braceExpand(pattern, {nodupes: true, keepEscaping: true}));
-    return expanded.map(pattern => {
-        const expression = makeRe(pattern, {dot: true, posix: true});
-        return new RegExp('^' + prefix + expression.source.slice(1));
+    return patterns.flatMap(pattern => {
+        const [glob] = expandSpecDirectories([pattern], base);
+        return braceExpand(glob, {nodupes: true, keepEscaping: true}).map(expanded => {
+            const expression = makeRe(expanded, {dot: true, posix: true});
+            const matcher = new RegExp('^' + prefix + expression.source.slice(1));
+            playwrightGlobs.set(matcher, {pattern, glob});
+            return matcher;
+        });
     });
+}
+
+// Playwright enumerates regular files only. Check links separately without
+// following them or adding any files to the native project inventory.
+function checkPlaywrightLinks(base, project, createFileMatcher, searched) {
+    const {testDir, testMatch, testIgnore} = project.project;
+    const patterns = [].concat(testMatch).map(matcher => {
+        const source = playwrightGlobs.get(matcher);
+        searched.add(source?.pattern ?? String(matcher));
+        return source?.glob;
+    });
+    if (!patterns.length || !fs.existsSync(testDir)) return;
+    const matches = createFileMatcher(testMatch), ignores = createFileMatcher(testIgnore);
+    // Only Core matchers have a known checkout-relative search prefix.
+    const globs = testDir === base && patterns.every(Boolean)
+        ? [...new Set(patterns)] : '**/*.@(' + specExtensions.join('|') + ')';
+    const candidates = matchSpecs(globs, {cwd: testDir, dot: true, onlyFiles: false, objectMode: true,
+        expandDirectories: false, followSymbolicLinks: false, gitignore: project.respectGitIgnore,
+        ignore: ['**/node_modules/**']});
+    for (const entry of candidates) {
+        if (!entry.dirent.isSymbolicLink() || !specExtensions.includes(path.extname(entry.path).slice(1))) continue;
+        const file = path.join(testDir, entry.path);
+        if (!ignores(file) && matches(file)) throw new Error('Symlinked browser spec: ' + path.relative(base, file));
+    }
 }
 
 // Use the runner's file matcher without evaluating tests before fixtures exist.
@@ -103,6 +133,7 @@ async function playwrightSelection({root = process.cwd(), configFile = 'playwrig
     const base = fs.realpathSync(root);
     const {configLoader, config: {defaultGrep}} = load('playwright/lib/common');
     const {projectUtils} = load('playwright/lib/runner');
+    const {createFileMatcher} = load('playwright/lib/util');
     const config = await configLoader.loadConfigFromFile(path.resolve(base, configFile));
     const relativeDir = directory => path.relative(base, directory).split(path.sep).join('/') || '.';
     const override = validateConfig(coverage).tests?.playwright && playwrightSpecMatch({root: base, config: coverage});
@@ -110,7 +141,7 @@ async function playwrightSelection({root = process.cwd(), configFile = 'playwrig
     // Include opt-in dependencies and teardowns, but keep configuration order for reporting.
     const active = projectUtils.buildProjectsClosure(projectUtils.filterProjects(config.projects));
     const projects = [], skippedProjects = [];
-    const cache = new Map(), files = new Set(), required = new Set();
+    const cache = new Map(), files = new Set(), required = new Set(), searched = new Set();
     for (const [index, project] of config.projects.entries()) {
         if (!active.has(project)) {
             skippedProjects.push(index);
@@ -118,6 +149,7 @@ async function playwrightSelection({root = process.cwd(), configFile = 'playwrig
         }
         if (override) project.project.testMatch = override;
         if (ignored.length) project.project.testIgnore = [].concat(project.project.testIgnore || [], ignored);
+        checkPlaywrightLinks(base, project, createFileMatcher, searched);
         const {grep, grepInvert, name} = project.project;
         const members = [];
         const filtered = grep !== defaultGrep || !!grepInvert;
@@ -138,7 +170,7 @@ async function playwrightSelection({root = process.cwd(), configFile = 'playwrig
         }
         members.sort();
     }
-    if (!files.size) throw new NoSpecsError('playwright', coverage.tests?.playwright ?? [configFile]);
+    if (!files.size) throw new NoSpecsError('playwright', searched.size ? [...searched] : [configFile]);
     const specs = [...files].sort();
     const selection = {schema: 1, runner: 'playwright', specs};
     if (snapshot) {
