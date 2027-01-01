@@ -38,12 +38,10 @@
     "test:php": "bash php-coverage/tests/run.sh"
   },
   "dependencies": {
-    "@babel/parser": "7.29.9",
     "dir-glob": "3.0.1",
     "globby": "11.1.0",
     "micromatch": "4.0.8",
-    "mustache": "4.2.0",
-    "php-parser": "3.7.0"
+    "mustache": "4.2.0"
   },
   "exports": {
     "./browser-runner/v1": "./browser-runner/index.cjs",

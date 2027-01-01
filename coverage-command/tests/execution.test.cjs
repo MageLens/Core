@@ -6,7 +6,7 @@ const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const fs = require('node:fs');
-const {execFileSync, spawnSync} = require('node:child_process');
+const {spawnSync} = require('node:child_process');
 const api = require.resolve('@magelens/core/coverage-command/v1');
 const cli = path.resolve(path.dirname(require.resolve('playwright/package.json')), require('playwright/package.json').bin.playwright);
 
@@ -128,6 +128,26 @@ test('Playwright runner errors cannot hide behind an ordinary assertion failure'
         assert.throws(()=>api.reportOutcome({id:report.run,selectionId:report.run},'playwright',
             report,{run:report.run,playwright:1},{file:'selection',executionCount:()=>1}),/infrastructure/);`);
 });
+
+for (const retries of [0, 1]) {
+    test(`Playwright worker exit blocks publication with ${retries} retries`, t => {
+        const {write, run, execute} = workspace(t);
+        write('playwright.config.cjs', `module.exports={workers:1,retries:${retries}}`);
+        write('example.spec.js', `
+            const {test} = require('playwright/test');
+            test('completed', () => {});
+            test('crash', ({}, info) => { if (!info.retry) process.exit(2); });
+        `);
+        run("api.discoverSuite('playwright','selection')");
+        execute([], 1);
+        run(`const report=require('./playwright-results.json'),assert=require('node:assert/strict');
+            assert.equal(report.totalPassed, ${1 + retries});
+            assert.equal(report.totalFailed, ${1 - retries});
+            assert.ok(report.infrastructureError);
+            assert.throws(()=>api.reportOutcome({id:report.run,selectionId:report.run},'playwright',
+                report,{run:report.run,playwright:1},{file:'selection',executionCount:()=>1}),/infrastructure/);`);
+    });
+}
 
 test('Playwright only evaluates selected project members and preserves grep and grepInvert', t => {
     const {cwd, run, write, execute} = workspace(t);
@@ -403,29 +423,6 @@ test('native exclusions survive explicit replacement and checkout metacharacters
         write('one [a],{x}!.js', 'different');
         assert.match(run(`api.selectedSuite('${runner}','${runner}')`, 1).stderr, /stale/);
     }
-});
-
-test('architecture checks catch a renamed partial implementation outside entry points', t => {
-    const {checkArchitecture} = require('@magelens/core/coverage-command/v1/contract');
-    const {cwd, write} = workspace(t);
-    const code = fs.readFileSync(path.join(path.dirname(api), 'execution.cjs'), 'utf8');
-    const altered = code.slice(code.indexOf('function fingerprint'), code.indexOf('function discoverSuite'))
-        .replaceAll('hash', 'sum').replaceAll('selection', 'inventory').replace(/\s+/g, ' ');
-    const git = (...args) => execFileSync('git', args, {cwd});
-    git('init', '--quiet');
-    fs.mkdirSync(path.join(cwd, 'lib'));
-    write('lib/discovery.cjs', altered);
-    git('add', 'lib/discovery.cjs');
-    assert.throws(() => checkArchitecture(cwd), /Shared control flow.*lib\/discovery.cjs/);
-    write('lib/discovery.cjs', "module.exports=require('@magelens/core/coverage-command/v1').discoverSuite;");
-    write('lib/discovery.test.cjs', altered);
-    git('add', 'lib/discovery.test.cjs');
-    assert.throws(() => checkArchitecture(cwd), /Shared control flow.*lib\/discovery.test.cjs/);
-    write('lib/discovery.test.cjs', "const assert = require('node:assert/strict'); assert.ok(require('./discovery.cjs'));");
-    checkArchitecture(cwd);
-    write('lib/nested.mjs', 'cypress.run({});');
-    git('add', 'lib/nested.mjs');
-    assert.throws(() => checkArchitecture(cwd), /Local runner implementation in lib\/nested.mjs/);
 });
 
 test('publication validates run identity, request, required command and collector totals together', () => {

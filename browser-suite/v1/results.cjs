@@ -94,10 +94,18 @@ function testCounts(tests, failedTests) {
     return counts;
 }
 
+// Playwright attaches an unexpected worker exit to the running test instead
+// of calling onError. Keep that failure even when a later retry succeeds.
+function workerExited(result) {
+    return result.errors?.some(error => !error.stack &&
+        /^Error: worker process exited unexpectedly \(code=[^,]+, signal=[^)]+\)$/.test(error.message));
+}
+
 function playwrightResults(run, status, cases, {annotation, useOutcome = false}) {
     const tests = cases.map(test => ({title: test.title, status: playwrightState(test, useOutcome)}));
     return {
         schema: 1, runner: 'playwright', run, status, browser: reportedBrowser(cases, annotation),
+        ...(cases.some(test => test.results.some(workerExited)) ? {infrastructureError: 'Playwright worker exited unexpectedly'} : {}),
         // Outcome normalization can map interrupted attempts to a failed test.
         // Keep the distinction for consumers that publish actual test failures.
         ...(cases.some(test => test.results.some(result => result.status === 'interrupted')) ? {interrupted: true} : {}),

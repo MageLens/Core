@@ -482,7 +482,7 @@ core_select_installation() {
 # Session installers can explicitly select a new target. Refuse to replace an
 # unrecognized session, or to use a runner repair to change its target.
 core_check_session_replacement() (
-    local file=$1 next_kind=$2 target=$3 explicit=$4 line extra
+    local file=$1 line extra
     [[ -e "$file" || -L "$file" ]] || return 0
     if ! _core_profile_file "$file"; then
         _core_profile_error "$file"
@@ -501,8 +501,9 @@ core_check_session_replacement() (
         adapter_session_settings || { _core_profile_error "$file"; return 1; }
     fi
     if [[ "$CORE_SESSION" == managed ]]; then core_assert_target '' "$(pwd -P)" || return 1; fi
+    # Callbacks can assign shell variables in this scope. The original arguments stay local to this call.
     if ! _core_valid_runner "$CORE_RUNNER" &&
-        [[ "$explicit" != 1 || "$next_kind" != "$CORE_KIND" || "$target" != "$CORE_TARGET" ]]; then
+        [[ "$4" != 1 || "$2" != "$CORE_KIND" || "$3" != "$CORE_TARGET" ]]; then
         _core_command_error 'Installation profile conflict. Reinstall the same target with an explicit selection to repair the runner.'
         return 1
     fi

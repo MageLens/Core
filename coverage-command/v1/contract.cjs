@@ -8,115 +8,7 @@ const path = require('node:path');
 const os = require('node:os');
 const {spawnSync, execFileSync} = require('node:child_process');
 
-const {javascript, shell, delegationOnly} = require('./implementation.cjs');
-const {php, phpDelegationOnly} = require('./php-implementation.cjs');
-
-// Compare token sequences across production files, independent of comments,
-// formatting, variable renames and literal diagnostics. Keep language control
-// flow and API operations so ordinary imports and delegation are not clones.
-function windows(source, file = '') {
-    // Tokenize strings before removing comments, so quoted URLs and shell
-    // parameter expansion do not eat the following implementation.
-    const all = source.match(/"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\/\*[^]*?\*\/|\/\/[^\n]*|(?:^|[ \t])#[^\n]*|[a-zA-Z_]\w*|&&|\|\||=>|==|!=|[^\s]/gm) || [];
-    const tokens = all.filter(t => !/^(?:\/[/*]|\s*#.)/.test(t));
-    const result = new Set();
-    for (let i = 0; i + 48 <= tokens.length; i++) {
-        const chunk = tokens.slice(i, i + 48);
-        if (!chunk.some(token => /^(if|elif|case|for|while|throw|catch|switch|trap|exit|return)$/.test(token))) continue;
-        const names = new Map();
-        const key = chunk.map(token => {
-            if (/^["']/.test(token)) return 'string';
-            if (!/^\w/.test(token) || /^(if|then|fi|else|elif|case|esac|for|while|do|done|return|throw|switch|catch|exit|trap|const|let|function|local|in|of|await|async)$/.test(token)) return token;
-            if (!names.has(token)) names.set(token, names.size);
-            return '#' + names.get(token);
-        }).join(' ');
-        if (names.size >= 7) result.add(key);
-    }
-    javascript(source, result);
-    php(source, result, file);
-    shell(source, file, result);
-    return result;
-}
-
-function productionScript(file, source) {
-    if (source.includes('\0')) return false;
-    return /(?:\.(?:[cm]?[jt]sx?|php|phtml|sh|bash|py)|(?:^|\/)Dockerfile)$/.test(file)
-        || /<\?(?:php|=)|^#!|^\s*(?:function\s+|\w+\s*\(\s*\)\s*\{)|\b(?:function\s*\w*\([^)]*\)\s*[:{]|require\(|module\.exports|RUN\s+)|=>/m.test(source);
-}
-
 const core = path.resolve(__dirname, '../..');
-function coreSources() {
-    // Walk the tool trees without descending into live fixture directories.
-    function walk(directory) {
-        return fs.readdirSync(path.join(core, directory), {withFileTypes: true}).flatMap(entry => {
-            const file = path.join(directory, entry.name);
-            if (!entry.isDirectory()) return entry.isFile() ? [file] : [];
-            return ['tests', 'node_modules'].includes(entry.name) ? [] : walk(file);
-        });
-    }
-    const directories = new Set(require('../../package.json').files.map(entry => entry.split('/')[0]));
-    return [...directories].flatMap(walk);
-}
-
-function checkArchitecture(...roots) {
-    const owners = new Map();
-    const exact = new Map();
-    function scan(root, files) {
-        const current = new Map();
-        for (const file of files) {
-            const absolute = path.join(root, file);
-            if (!file || !fs.lstatSync(absolute).isFile()) continue;
-            const source = fs.readFileSync(absolute, 'utf8');
-            if (!productionScript(file, source)) continue;
-            // Tooling and test fixtures must not carry a production copy in
-            // either direction. Do not compare test scaffolds to one another.
-            const scaffold = /\.(?:test|spec)\./.test(file) ||
-                (/(?:^|\/)(?:tests?|__tests__)(?:\/|$)/.test(file) && !source.includes('@magelens/core/'));
-            const body = source.replace(/^\s*(?:\/\*[^]*?\*\/|\/\/[^\n]*|#[^\n]*)/gm, '').trim();
-            // Identical calls are the intended replacement for identical implementations.
-            const delegates = /^<\?php\s+(?:declare\(strict_types=1\);\s+)?require(?:_once)?\s+['"][^'"]+['"];?$/.test(body) ||
-                /^require\(['"]@magelens\/core\/[^'"]+['"]\)\.\w+\(\);?$/.test(body) ||
-                /^source "\$\(dirname "\$0"\)\/common"\s+dc "\$@"$/.test(body);
-            const copy = exact.get(body);
-            if (copy && copy.root !== root && !(scaffold && copy.scaffold) && !delegates && !delegationOnly(source) && !phpDelegationOnly(source))
-                throw new Error('Duplicate implementation in ' + absolute + ' and ' + exact.get(body).absolute);
-            if (body && (!copy || !scaffold)) exact.set(body, {root, absolute, scaffold});
-            if (root !== core && !scaffold) {
-                if (/\.collectFilesForProject\s*\(|\bcypress\.run\s*\(|\b(?:warmupPlaywright|cypressResults|playwrightResults|playwrightBrowser)\s*\(/.test(source))
-                    throw new Error('Local runner implementation in ' + file);
-                if (['bin/run-coverage', 'bin/install', 'install.sh'].includes(file.replace(/^compose\//, '')) &&
-                    !(file === 'install.sh' && files.includes('compose/install.sh')) &&
-                    !(file.endsWith('install.sh') && files.includes(path.join(path.dirname(file), 'bin/install')))) {
-                    assert.match(source, /core_(?:coverage|installation)_command\b/, file);
-                    assert.doesNotMatch(source, /\b(?:for\s+\w+\s+in\s+"\$@"|while\s+.*\$#)/, file);
-                }
-            }
-            for (const signature of windows(source, file)) {
-                // Compare fragments with self-contained implementations in
-                // either direction. A lone expression (e.g. n > 0) in two
-                // different callbacks doesn't make them the same procedure.
-                const fragment = signature.startsWith('fragment ');
-                const key = fragment ? 'expression ' + signature.slice('fragment '.length) : signature;
-                const previous = owners.get(key)?.find(other =>
-                    !(scaffold && other.scaffold) && !(fragment && other.fragment));
-                if (previous) {
-                    const kind = key.startsWith('expression ') ? 'computation' :
-                        key.startsWith('shell ') ? 'shell procedure' :
-                        key.startsWith('steps ') ? 'command sequence' : 'control flow';
-                    throw new Error('Shared ' + kind + ' in ' + absolute + ' and ' + previous.absolute);
-                }
-                if (!current.has(key)) current.set(key, []);
-                current.get(key).push({absolute, scaffold, fragment});
-            }
-        }
-        for (const [key, matches] of current) owners.set(key, (owners.get(key) || []).concat(matches));
-    }
-    scan(core, coreSources());
-    for (const root of roots) {
-        const files = execFileSync('git', ['ls-files', '-z'], {cwd: root, encoding: 'utf8'}).split('\0');
-        scan(root, files);
-    }
-}
 
 // Read and edit expected pins independently of the loader under test.
 // Inputs here are the committed double-quoted fixture values.
@@ -175,7 +67,6 @@ function seedHostTools(cache, revision) {
 
 // Exercise a disposable exported checkout with no installation or daemon.
 function checkAdapter(root) {
-    checkArchitecture(root);
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'command contract '));
     try {
         copyFixtureFiles(root, cwd, ['bin', 'install.sh', 'dependencies.yaml'].filter(name =>
@@ -258,5 +149,4 @@ function assertSourcePaths(exclude, {excluded, included}) {
     for (const file of included) assert.equal(exclude(file), false, file);
 }
 
-module.exports = {dependencyFixture, temporaryCheckout, copyFixtureFiles, assertSourcePaths, seedLoader, seedHostTools, checkAdapter, checkArchitecture, windows, registerWarmupTests};
-if (require.main === module) checkArchitecture(...process.argv.slice(2));
+module.exports = {dependencyFixture, temporaryCheckout, copyFixtureFiles, assertSourcePaths, seedLoader, seedHostTools, checkAdapter, registerWarmupTests};

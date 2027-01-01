@@ -256,6 +256,20 @@ test('extended settings and target travel together through a locked external ses
     assert.equal(f.exists('lock'), false);
 });
 
+test('a session callback cannot replace the requested target during runner repair', t => {
+    const f = workspace(t);
+    fs.mkdirSync(path.join(f.cwd, 'other'));
+    const record = `v2 server\n1 application damaged external\n${f.cwd}\n`;
+    f.write('profile', record);
+    const repair = 'adapter_session_settings() { target=$CORE_TARGET; }\n' +
+        'core_check_session_replacement profile application "$1" 1';
+    const refused = f.run(repair, [path.join(f.cwd, 'other')]);
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, /same target/);
+    assert.equal(f.read('profile'), record);
+    assert.equal(f.run(repair, [f.cwd]).status, 0);
+});
+
 test('installation evidence and owned locks are checked before setup or handoff', t => {
     const f = workspace(t);
     const setup = `mkdir .runtime

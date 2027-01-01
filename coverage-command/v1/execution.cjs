@@ -101,10 +101,10 @@ function reporter({annotation, publicationError, directory = 'coverage', runId} 
             report.message = publicationError?.(tests);
             if (this.infrastructureError || report.message)
                 report.infrastructureError = this.infrastructureError || 'Incomplete test collection';
-            if (report.message && report.status === 'passed') report.status = 'failed';
+            if (report.infrastructureError && report.status === 'passed') report.status = 'failed';
             write(resultPath('playwright', directory), report);
-            if (report.message) {
-                console.error(report.message);
+            if (report.infrastructureError) {
+                console.error(report.message || report.infrastructureError);
                 return {status: report.status};
             }
         }

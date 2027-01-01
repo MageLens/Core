@@ -137,13 +137,7 @@ Saved suites reject focused tests, sharding, positional filters and command-line
 
 For isolated shell tests only, source `coverage-command/v1/runner-stub.sh` after the Compose API. It redirects the disposable probe to the fixture’s `dc` function. Forward simulated commands to `core_test_browser` with the command text and define `adapter_test_selection` for application-specific interruption handling. The Node contract module provides `copyFixtureFiles(source, destination, entries)`, `registerWarmupTests()` and `assertSourcePaths(exclude, {excluded, included})` for adapter test suites.
 
-The `coverage-command/v1/contract` export checks a standalone adapter with `checkAdapter(root)`. Run `checkArchitecture(...roots)` across checkouts to compare normalized control flow in addition to the Git blob comparison. It parses JavaScript, TypeScript and PHP functions, checks shell and Docker command sequences, and compares production code with tracked test tooling. Short predicates, renamed methods and JSON reader implementations are covered. Direct delegation to a shared helper is permitted.
-
-### Joint architecture check
-
-Call the composite action at `coverage-command/v1@<full Core SHA>` on unprivileged pull request events with no token permissions. The `candidates` input has three lines, each consisting of a public owner/repository and a full commit, a pull request head ref or a branch ref. Pin the companion pull request heads during migration and change those inputs to the maintained branches after adoption. The event head overrides the triggering repository's input.
-
-The action fetches all three revisions without credentials and logs the four exact commits before comparing the packaged tools and tracked adapter scripts pairwise. It never installs dependencies or executes code from those checkouts. Missing checkouts, missing commands or unexpected revisions fail the job. For local checks pass the three repositories to `node coverage-command/v1/contract.cjs`. Negative fixtures cover partial copies, renamed symbols and generated wrappers. Review semantic overlap separately.
+Use `checkAdapter(root)` from `@magelens/core/coverage-command/v1/contract` to test standalone help, bootstrap integrity and argument handling without Docker.
 
 Pass `{required: true}` as the third argument of `vendorRoots` to reject absent configured directories. Otherwise only existing roots are included.
 
