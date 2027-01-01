@@ -8,14 +8,15 @@ const path = require('node:path');
 const fs = require('node:fs');
 const {spawnSync} = require('node:child_process');
 const api = require.resolve('@magelens/core/coverage-command/v1');
+const unknownTypes = ['--require', require.resolve('./unknown-types.cjs')];
 const cli = path.resolve(path.dirname(require.resolve('playwright/package.json')), require('playwright/package.json').bin.playwright);
 
 function workspace(t) {
     const cwd = fs.mkdtempSync(path.join(__dirname, 'suite [1] '));
     t.after(() => fs.rmSync(cwd, {force: true, recursive: true}));
     const write = (file, value = '') => fs.writeFileSync(path.join(cwd, file), value);
-    function run(script, code = 0) {
-        const result = spawnSync(process.execPath, ['-e', 'const api=require(process.env.API);' + script], {
+    function run(script, code = 0, flags = []) {
+        const result = spawnSync(process.execPath, [...flags, '-e', 'const api=require(process.env.API);' + script], {
             cwd, encoding: 'utf8', env: {...process.env, API: api, PLAYWRIGHT_JUNIT_OUTPUT_FILE: 'result.xml'}
         });
         assert.equal(result.status, code, result.stderr + result.stdout);
@@ -263,6 +264,85 @@ test('Playwright refuses a testDir under a directory link before reading its ign
     write('playwright.config.cjs', "module.exports={testDir:'alias/specs',respectGitIgnore:true}");
     assert.match(run("api.discoverSuite('playwright','selection')", 1).stderr, /Symlinked.*alias/);
 });
+
+for (const mixed of [false, true]) {
+    test('DT_UNKNOWN rejects a matching link ' + (mixed ? 'beside a regular spec' : 'alone'), t => {
+        const {cwd, write, run} = workspace(t);
+        const discover = "api.discoverSuite('playwright','selection')";
+        write('playwright.config.cjs', 'module.exports = {}');
+        write('target.js', 'throw Error("must not load a spec")');
+        write('playwright-results.json', 'published');
+        fs.symlinkSync('target.js', path.join(cwd, 'linked.spec.js'));
+        if (mixed) write('valid.spec.js');
+        const result = run(discover, 1, unknownTypes);
+        assert.match(result.stderr, /Symlinked browser spec: linked\.spec\.js/);
+        assert.ok(fs.existsSync(path.join(cwd, 'worker-ran')));
+        assert.equal(fs.existsSync(path.join(cwd, 'selection')), false);
+        assert.equal(fs.readFileSync(path.join(cwd, 'playwright-results.json'), 'utf8'), 'published');
+        fs.unlinkSync(path.join(cwd, 'linked.spec.js'));
+        run(discover, mixed ? 0 : 3, unknownTypes);
+        if (mixed) assert.deepEqual(JSON.parse(fs.readFileSync(path.join(cwd, 'selection'))).specs, ['valid.spec.js']);
+    });
+}
+
+test('DT_UNKNOWN honors nested negations, project filters and explicit exclusions without following links', t => {
+    const {cwd, write, run} = workspace(t);
+    const external = fs.mkdtempSync(path.join(__dirname, 'outside-'));
+    t.after(() => fs.rmSync(external, {recursive: true, force: true}));
+    fs.writeFileSync(path.join(external, '.gitignore'), 'valid.spec.js', {mode: 0});
+    fs.mkdirSync(path.join(cwd, 'local/specs'), {recursive: true});
+    fs.symlinkSync(external, path.join(cwd, 'unrelated'), 'dir');
+    fs.symlinkSync(path.join(external, '.gitignore'), path.join(cwd, '.gitignore'));
+    write('playwright.config.cjs', `module.exports={respectGitIgnore:true,projects:[
+        {testMatch:'**/absent.js',testIgnore:'**/omit.spec.js',dependencies:['setup']},
+        {name:'setup',default:false,teardown:'cleanup',testIgnore:'**/omit.spec.js'},
+        {name:'cleanup',default:false,testIgnore:'**/omit.spec.js'},
+        {name:'inactive',default:false}]}`);
+    write('local/.gitignore', 'specs/\n!specs/linked.spec.js\n');
+    write('coverage.config.json', JSON.stringify({tests: {playwright: ['**/*.spec.js']}}));
+    write('valid.spec.js');
+    for (const file of ['local/specs/linked.spec.js', 'local/specs/ignored.spec.js', 'omit.spec.js'])
+        fs.symlinkSync(path.join(cwd, 'valid.spec.js'), path.join(cwd, file));
+    run("api.discoverSuite('playwright','saved',{exclude:['local/specs/linked.spec.js']})", 0, unknownTypes);
+    const saved = JSON.parse(fs.readFileSync(path.join(cwd, 'saved')));
+    assert.deepEqual(saved.specs, ['valid.spec.js']);
+    assert.deepEqual(saved.projects.map(p => p.name), ['', 'setup', 'cleanup']);
+    assert.ok(fs.existsSync(path.join(cwd, 'worker-ran')));
+    const result = run("api.discoverSuite('playwright','selection')", 1, unknownTypes);
+    assert.match(result.stderr, /Symlinked browser spec: local\/specs\/linked\.spec\.js/);
+    assert.equal(fs.existsSync(path.join(cwd, 'selection')), false);
+});
+
+for (const directory of ['.', 'nested']) {
+    test('Playwright validates the resolved configuration before evaluation in ' + directory, t => {
+        const {cwd, write, run} = workspace(t);
+        const outside = fs.mkdtempSync(path.join(__dirname, 'external-config-'));
+        t.after(() => fs.rmSync(outside, {recursive: true, force: true}));
+        const marker = path.join(cwd, 'evaluated');
+        const external = path.join(outside, 'playwright.config.cjs');
+        fs.writeFileSync(external, `require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'loaded'); module.exports={}`);
+        fs.mkdirSync(path.join(cwd, directory), {recursive: true});
+        const config = path.join(directory, 'playwright.config.cjs');
+        write(path.join(directory, 'valid.spec.js'));
+        fs.symlinkSync(external, path.join(cwd, config));
+        fs.symlinkSync(outside, path.join(cwd, 'alias'), 'dir');
+        const select = file => 'api.playwrightSelection({configFile:' + JSON.stringify(file) + '})';
+        for (const file of [config, 'alias', 'alias/playwright.config.cjs', external, outside, directory]) {
+            const result = run(select(file) + '.catch(error => console.log(error.message))');
+            assert.equal(fs.existsSync(marker), false, 'evaluated external config via ' + file);
+            assert.match(result.stdout, /Symlinked|Invalid Playwright/, file);
+        }
+        // A higher-priority physical config wins even with a linked lower-priority file.
+        const preferred = path.join(directory, 'playwright.config.ts');
+        write(preferred, "export default {testMatch:'**/valid.spec.js'}");
+        for (const file of [directory, preferred]) run(select(file));
+        assert.equal(fs.existsSync(marker), false);
+        fs.unlinkSync(path.join(cwd, preferred));
+        fs.unlinkSync(path.join(cwd, config));
+        write(config, 'module.exports = {}');
+        for (const file of [directory, config]) run(select(file));
+    });
+}
 
 test('Playwright discovery exits 3 before mutation when only opt-in tests exist', t => {
     const {cwd, write, run} = workspace(t);

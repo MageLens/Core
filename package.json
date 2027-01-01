@@ -1,6 +1,6 @@
 {
   "name": "@magelens/core",
-  "version": "0.14.2",
+  "version": "0.14.3",
   "description": "Shared tools for browser testing and coverage reporting",
   "license": "Elastic-2.0",
   "files": [

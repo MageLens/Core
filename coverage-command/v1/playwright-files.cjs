@@ -2,18 +2,27 @@
 // SPDX-License-Identifier: Elastic-2.0
 // License: see LICENSE in the repository root.
 
-const {Dirent} = require('node:fs');
+const {registerHooks} = require('node:module');
+const {pathToFileURL} = require('node:url');
 const {parentPort, workerData} = require('node:worker_threads');
-const {projectUtils} = require(workerData.runner);
 
-// Playwright skips links before matching. In this disposable worker only,
-// present link names as leaf candidates to its native collector. Never make
-// a link traversable or let it supply ignore rules. The parent checks every
-// selected path with lstat before reading any specs.
-const isFile = Dirent.prototype.isFile;
-Dirent.prototype.isFile = function () {
-    return isFile.call(this) || (this.isSymbolicLink() && this.name !== '.gitignore');
-};
+// Only the runner in this worker gets the discovery view of directory entries.
+// Leave Node's filesystem and the configuration loader untouched.
+const runner = pathToFileURL(workerData.runner).href;
+const discoveryFs = require.resolve('./playwright-fs.cjs');
+let installed = false;
+const hooks = registerHooks({
+    resolve(specifier, context, nextResolve) {
+        if (context.parentURL === runner && (specifier === 'fs' || specifier === 'node:fs')) {
+            installed = true;
+            return nextResolve(discoveryFs, context);
+        }
+        return nextResolve(specifier, context);
+    }
+});
+const {projectUtils} = require(workerData.runner);
+hooks.deregister();
+if (!installed) throw new Error('Playwright discovery could not check linked specs');
 
 async function collect() {
     const cache = new Map(), files = [];

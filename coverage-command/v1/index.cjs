@@ -143,7 +143,15 @@ async function playwrightSelection({root = process.cwd(), configFile = 'playwrig
     const relativeDir = directory => path.relative(base, directory).split(path.sep).join('/') || '.';
     const configPath = path.resolve(base, configFile);
     checkPlaywrightPath(base, relativeDir(configPath));
-    const config = await configLoader.loadConfigFromFile(configPath);
+    // Resolve once using Playwright's filename precedence. A directory can
+    // be physical even when the configuration file selected inside it is not.
+    const location = configLoader.resolveConfigLocation(configPath);
+    if (location.resolvedConfigFile) {
+        const file = location.resolvedConfigFile;
+        checkPlaywrightPath(base, relativeDir(file));
+        if (!fs.lstatSync(file).isFile()) throw new Error('Invalid Playwright configuration: ' + file);
+    }
+    const config = await configLoader.loadConfig(location);
     const override = validateConfig(coverage).tests?.playwright && playwrightSpecMatch({root: base, config: coverage});
     const ignored = exclude.length ? playwrightSpecMatch({root: base, config: {tests: {playwright: exclude}}}) : [];
     // Include opt-in dependencies and teardowns, but keep configuration order for reporting.
