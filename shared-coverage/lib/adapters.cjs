@@ -12,6 +12,10 @@ function sourceLines(source, stateForLine) {
     });
 }
 
+function hitLines(counts) {
+    return new Map(Object.entries(counts).map(([line, hits]) => [Number(line), {hits}]));
+}
+
 function countUnits(hits) {
     return {covered: hits.filter(hit => hit > 0).length, total: hits.length};
 }
@@ -117,4 +121,4 @@ function audit(audit, allowedRuleLink) {
         clean: !audit.notValidated && !findings.rows.length, findings: findings.rows.length ? findings : null};
 }
 
-module.exports = {javascript, template, xml, sourceLines, lineState, countUnits, audit};
+module.exports = {javascript, template, xml, sourceLines, hitLines, lineState, countUnits, audit};

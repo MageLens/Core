@@ -41,6 +41,7 @@ test('only existing, disjoint, physical vendor directories are included', t => {
     const {root, write} = workspace(t);
     write('vendor/org/one/src/main.js');
     const config = {vendorRoots: ['vendor/org/one/src', 'vendor/org/missing']};
+    assert.throws(() => vendorRoots(root, config, {required: true}), /Missing vendor coverage root/);
     assert.deepEqual(vendorRoots(root, config), ['vendor/org/one/src']);
     for (const roots of [['vendor/org/../other'], ['vendor/org/one', 'vendor/org/one/src'],
         ['vendor/org/one/src', 'vendor/org/one'], ['vendor/org/one', 'vendor/org/one'], ['src/org/one']]) {
@@ -238,4 +239,19 @@ test('Playwright matchers anchor root and adapter globs and honor configured rep
     const config = {tests: {playwright: ['checks/*.check.js']}};
     assert.ok(matches('checks/one.check.js', config));
     assert.ok(!matches('playwright/e2e/cart.spec.ts', config));
+});
+
+test('source exclusions separate runner code from framework folders and unrelated names', () => {
+    const {sourceExclusion} = require('@magelens/core/coverage-command/v1/config');
+    const excluded = sourceExclusion({directories: ['Build']});
+    for (const file of ['Build/x.php', 'a/Build/x.js', 'src\\playwright\\helper.mjs', 'cypress/hooks.cts', 'f.cy.js', 'f.spec.ts'])
+        assert.ok(excluded(file), file);
+    for (const file of ['Build.php', 'src/build/x.js', 'cypress/a.php', 'demo.test.js', 'spec.js', 'f.cy.jsx', 'playwrightHelpers/a.js'])
+        assert.equal(excluded(file), false, file);
+    const tests = sourceExclusion({script: /\.[cm]?[jt]sx?$/, testSuffix: true, exclude: file => file.startsWith('tmp/')});
+    assert.ok(tests('tmp\\index.html'));
+    assert.ok(tests('a.test.jsx'));
+    assert.equal(tests('cypress/a.js', {includeSupport: true}), false);
+    assert.ok(tests('cypress/a.cy.js', {includeSupport: true}));
+    assert.ok(sourceExclusion({supportTrees: true})('playwright/data.json'));
 });

@@ -16,6 +16,10 @@ function serializeCheck(check) {
     };
 }
 
+function launchCypress(cypress, options) {
+    return cypress.run({...options, browser: 'chrome-for-testing', headed: true});
+}
+
 async function runSpec(cypress, {project, spec, baseUrl, ...options}) {
     const previous = {CYPRESS_BASE_URL: process.env.CYPRESS_BASE_URL, CYPRESS_SPEC_PATTERN: process.env.CYPRESS_SPEC_PATTERN};
     try {
@@ -23,9 +27,7 @@ async function runSpec(cypress, {project, spec, baseUrl, ...options}) {
         process.env.CYPRESS_SPEC_PATTERN = spec;
         if (baseUrl == null) delete process.env.CYPRESS_BASE_URL;
         else process.env.CYPRESS_BASE_URL = baseUrl;
-        return await cypress.run({
-            ...options, project, spec: path.join(project, spec), browser: 'chrome-for-testing', headed: true
-        });
+        return await launchCypress(cypress, {...options, project, spec: path.join(project, spec)});
     } finally {
         for (const [key, value] of Object.entries(previous)) {
             if (value === undefined) delete process.env[key];
@@ -45,4 +47,4 @@ function verifyExecution(result, project, spec, titles) {
         titles.map(title => ({title: [title], state: 'passed'})), 'Unexpected Cypress tests or outcomes');
 }
 
-module.exports = {serializeCheck, runSpec, verifyExecution};
+module.exports = {launchCypress, serializeCheck, runSpec, verifyExecution};

@@ -9,7 +9,23 @@ const {createCoverageMap} = require('istanbul-lib-coverage');
 
 const {checkRequired, assetPath, validateScopeConfig} = require('./config.cjs');
 
+const {digest} = require('./artifacts.cjs');
+
 const schemaVersion = 1;
+
+function sourcePath(file, sourceRoot = 'src') {
+    return path.relative(sourceRoot, file.replaceAll('\\', '/')).replaceAll(path.sep, '/');
+}
+
+function createSourceScope(files, config, {sourceRoot = 'src', accept, exclude, reason, configuredFirst = false}) {
+    return createScope(files.filter(accept).map(file => sourcePath(file, sourceRoot)), config, {
+        sourceRoot,
+        exclusion(file, configured) {
+            if (configuredFirst && configured) return configured;
+            return exclude(file) ? {path: file, reason} : configured;
+        }
+    });
+}
 
 function createScope(files, config, {sourceRoot, exclusion = (file, configured) => configured}) {
     const available = new Set(files);
@@ -32,10 +48,35 @@ function createScope(files, config, {sourceRoot, exclusion = (file, configured) 
     return {schemaVersion, metric: 'statements', included, excluded, requiredExecuted};
 }
 
+// Write only to disposable copies. Istanbul keys and source maps refer to
+// the original absolute source paths even when the target tree is elsewhere.
+function instrumentScope(scope, {createInstrumenter, targetRoot, sourceRoot = 'src', coverageGlobalScope = 'window',
+    esModules, typescript = false, baselineFile = '.runtime/js-baseline.json'}) {
+    const baseline = {};
+    for (const entry of scope.included) {
+        const original = assetPath(sourceRoot, entry.path);
+        const target = assetPath(targetRoot, entry.path);
+        if (entry.coveragePath !== original || fs.realpathSync(original) !== original ||
+            target === original || fs.realpathSync(target) !== target || fs.statSync(target).nlink !== 1)
+            throw new Error('Expected a separate JavaScript instrumentation copy: ' + entry.path);
+        const instrumenter = createInstrumenter({compact: false, preserveComments: true,
+            coverageGlobalScope, coverageGlobalScopeFunc: false, ...(esModules === undefined ? {} : {esModules}),
+            ...(typescript ? {parserPlugins: /\.[cm]?ts$/.test(entry.path) ? ['typescript'] : []} : {})});
+        const instrumented = instrumenter.instrumentSync(fs.readFileSync(original, 'utf8'), original);
+        fs.writeFileSync(target, instrumented);
+        baseline[original] = instrumenter.lastFileCoverage();
+    }
+    const bytes = JSON.stringify(baseline);
+    const previous = fs.lstatSync(baselineFile, {throwIfNoEntry: false});
+    if (previous && (!previous.isFile() || previous.nlink !== 1)) throw new Error('Expected a regular JavaScript baseline file');
+    fs.writeFileSync(baselineFile, bytes);
+    return digest(bytes);
+}
+
 // Playwright's out.json is a generated aggregate. An explicit (even empty)
 // snapshot list restricts collection to the attempts accepted by the platform.
 function* browserInputs(runner, {directory = '.nyc_output', snapshots} = {}) {
-    const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
+    const {readJson: read} = require('../../shared-coverage/lib/data.cjs');
     if (runner === 'cypress') {
         const file = path.join(directory, 'out.json');
         if (fs.existsSync(file)) yield read(file);
@@ -242,4 +283,46 @@ function mergeCoverage({runId, scope, sourceRoot, ...options}) {
     return maps;
 }
 
-module.exports = {createScope, browserInputs, mergeCounters, mergeCoverage};
+function artifactBytes(file, label) {
+    const stat = fs.lstatSync(file, {throwIfNoEntry: false});
+    if (!stat) return;
+    if (!stat.isFile()) throw new Error(`Expected a regular ${label} file`);
+    return fs.readFileSync(file);
+}
+
+function preparedJson(file, expected, label) {
+    const bytes = artifactBytes(file, label);
+    if (!bytes || digest(bytes) !== expected) throw new Error(`${label} changed during collection`);
+    return JSON.parse(bytes);
+}
+
+// Consumers supply the installed Istanbul backends, exclusion rules and
+// optional presentation hook. Preserve raw counters when replay is required.
+function reportBrowser(run, {createContext, reports, sourceRoot = 'src', snapshots, exclusions, adjust,
+    aggregate = true, html = false, render, unsupported = false}) {
+    const scope = preparedJson('coverage/javascript-scope.json', run.javascriptScopeHash, 'JavaScript scope');
+    const maps = mergeCoverage({
+        runId: run.id, scope, sourceRoot, adjust, isExcluded: exclusions?.(scope),
+        baseline: preparedJson('.runtime/js-baseline.json', run.javascriptBaselineHash, 'JavaScript baseline'),
+        inputs: browserInputs(run.runner || 'cypress', {snapshots})
+    });
+    if (aggregate) {
+        fs.mkdirSync('.nyc_output', {recursive: true});
+        fs.writeFileSync('.nyc_output/out.json', JSON.stringify(maps.all));
+    }
+    const groups = {};
+    for (const [group, coverageMap] of Object.entries(maps)) {
+        const dir = group === 'all' ? 'coverage/js' : `coverage/js-${group}`;
+        const context = createContext({dir, coverageMap, sourceFinder: file => fs.readFileSync(file, 'utf8')});
+        const reporters = ['json', 'json-summary', ...(group === 'all' ? ['text-summary'] : [])];
+        if (html) reporters.unshift('html');
+        for (const reporter of reporters) reports.create(reporter).execute(context);
+        groups[group] = coverageMap.getCoverageSummary().toJSON();
+        render?.(dir, coverageMap, groups[group], group);
+    }
+    fs.writeFileSync('coverage/javascript-summary.json', JSON.stringify({run: run.id, metric: 'statements', groups,
+        excluded: scope.excluded, ...(unsupported ? {unsupported: scope.unsupported || []} : {})}, null, 2));
+    return groups;
+}
+
+module.exports = {sourcePath, createSourceScope, digest, instrumentScope, createScope, browserInputs, mergeCounters, mergeCoverage, artifactBytes, preparedJson, reportBrowser};

@@ -32,10 +32,12 @@ if (args[1] === 'exec' && args.at(-1) === 'cat') process.stdout.write(fs.readFil
 process.exitCode = response.status || 0;
 `;
     fs.writeFileSync(path.join(dir, 'warden'), mock, {mode: 0o755});
-    function run(script, responses = {}) {
+    // A command rejected by argument validation exits without reading stdin.
+    // Only attach a writer for an invocation which actually consumes the pipe.
+    function run(script, responses = {}, input) {
         fs.writeFileSync(log, '');
         const result = spawnSync(shell, ['-c', 'set -euo pipefail\nMAGELENS_WARDEN_PROJECT="$PWD/my shop"\nsource "$ADAPTER"\n' + script], {
-            cwd: dir, encoding: 'utf8', input: 'from stdin\n', timeout: 10000,
+            cwd: dir, encoding: 'utf8', input, timeout: 10000,
             env: {...process.env, PATH: dir + path.delimiter + process.env.PATH, ADAPTER: adapter.split(path.sep).join('/'),
                 CALL_LOG: log, RESPONSES: JSON.stringify(responses)}
         });
@@ -56,7 +58,7 @@ for (const shell of shells) {
             'web_exec cat',
             'runner_exec node --help',
             '[[ "$PWD" == "$before" ]]'
-        ].join('\n'));
+        ].join('\n'), {}, 'from stdin\n');
         assert.equal(result.status, 0, result.stderr);
         assert.equal(result.stdout, 'from stdin\n');
         assert.deepEqual(result.calls, [

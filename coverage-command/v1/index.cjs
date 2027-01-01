@@ -3,6 +3,7 @@
 // License: see LICENSE in the repository root.
 
 const fs = require('node:fs');
+const {readJson} = require('../../shared-coverage/lib/data.cjs');
 const path = require('node:path');
 const {sync: expandDirectories} = require('dir-glob');
 const {braceExpand, makeRe} = require('micromatch');
@@ -198,7 +199,7 @@ function checkSelection(selection, runner) {
 
 function readSelection(file, runner) {
     if (!fs.lstatSync(file).isFile()) throw new Error('Expected a regular spec selection file');
-    return checkSelection(JSON.parse(fs.readFileSync(file, 'utf8')), runner);
+    return checkSelection(readJson(file), runner);
 }
 
 function writeSelection(file, selection) {
@@ -270,4 +271,4 @@ function selectionOutcome(selection, report, {root = process.cwd(), run, plan} =
 module.exports = {readConfig, validateConfig, vendorRoots, specPatterns, checkRunner, discoverSpecs, playwrightSpecMatch, playwrightSelection,
     NoSpecsError, readSelection, writeSelection, discoverForCommand, expectedSpecs, selectionOutcome};
 
-Object.assign(module.exports, require('./execution.cjs'));
+Object.assign(module.exports, require('./execution.cjs'), require('./prepare.cjs'), require('./cli.cjs'));

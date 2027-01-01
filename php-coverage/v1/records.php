@@ -73,9 +73,7 @@ function exportRecord(string $base, string $run, array $state, array $metadata):
     if (!validRecordName(basename($base)) || str_ends_with($base, '/')) {
         throw new RuntimeException('Invalid PHP request record name');
     }
-    if (!function_exists('pcov\\export')) {
-        throw new RuntimeException('VitaliyBoyko PCOV native export is unavailable');
-    }
+    requireNativeExport();
     $path = $base . '.pcov';
     $result = \pcov\export($path, $state['manifest'], $state['identity']['id'], \pcov\inclusive, array_keys($state['scope']));
     if ($result === false) throw new RuntimeException('Native PCOV export failed');
@@ -99,9 +97,7 @@ function exportRecord(string $base, string $run, array $state, array $metadata):
 
 function readMetadata(string $path, string $run): array
 {
-    $json = @file_get_contents($path);
-    if ($json === false) throw new RuntimeException('Missing PHP request metadata');
-    $metadata = json_decode($json, true, flags: JSON_THROW_ON_ERROR);
+    $metadata = readJson($path, 'Missing PHP request metadata');
     // Both adapters wrote the same fields before the version was explicit.
     if (!is_array($metadata) || (array_key_exists('phpCoverageVersion', $metadata)
         && $metadata['phpCoverageVersion'] !== RECORD_VERSION)) {
@@ -117,19 +113,41 @@ function readMetadata(string $path, string $run): array
     return $metadata;
 }
 
-function checkRecordPairs(string $directory, array $paths): void
+function requiredRecordPaths(string $directory, ?string $storage, ?callable $failed = null): array
 {
-    if (!$paths) throw new RuntimeException('Missing or failed PHP collection');
-    foreach (new \FilesystemIterator($directory) as $entry) {
-        if ($entry->getExtension() === 'error') throw new RuntimeException('Missing or failed PHP collection');
-        if ($entry->getExtension() !== 'json') continue;
-        $name = $entry->getBasename('.json');
+    $paths = recordPaths($directory, $storage);
+    checkRecordPairs($directory, $paths, $failed);
+    return $paths;
+}
+
+function checkRecordPairs(string $directory, array $paths, ?callable $failed = null): void
+{
+    $errors = $metadata = [];
+    if (is_dir($directory)) {
+        foreach (new \FilesystemIterator($directory) as $entry) {
+            if ($entry->getExtension() === 'error') $errors[] = $entry->getPathname();
+            if ($entry->getExtension() === 'json') $metadata[$entry->getBasename('.json')] = $entry->getPathname();
+        }
+    }
+    if (!$paths || $errors) {
+        if ($failed) {
+            sort($errors, SORT_STRING);
+            $failed($errors);
+        }
+        throw new RuntimeException('Missing or failed PHP collection');
+    }
+    foreach ($metadata as $name => $path) {
         if (isset($paths[$name])) continue;
 
         // Only a named sidecar of an existing request may lack its own export.
         // Old PHP metadata can also have a dotted name and must not be skipped.
-        if (preg_match('/^(.+)\.[A-Za-z][A-Za-z0-9_-]*$/D', $name, $match) && isset($paths[$match[1]])) {
-            $data = json_decode(file_get_contents($entry->getPathname()), true);
+        if (preg_match('/^(.+)\.[A-Za-z][A-Za-z0-9_-]*$/D', (string) $name, $match) && isset($paths[$match[1]])) {
+            try {
+                $data = readJson($path);
+            } catch (\JsonException) {
+                // A malformed sidecar cannot account for the missing export.
+                $data = null;
+            }
             if (is_array($data) && !array_key_exists('phpCoverageVersion', $data) &&
                 !array_key_exists('pcov', $data)) continue;
         }
@@ -144,14 +162,18 @@ function rejectFallback(string $manifest): never
     throw new RuntimeException('Native full fallback detected. Rerun coverage to rebuild the manifest.');
 }
 
-function mergeManifest(string $manifest, string $deploymentId, array $scope, array $paths): array
+function verifyManifest(string $manifest, string $deploymentId, array $scope): void
 {
     $base = pcov_record_load($manifest);
     if ($base['record_type'] !== PCOV_RECORD_MANIFEST || $base['environment_id'] !== $deploymentId ||
         $base['fingerprints'] !== $scope) {
         throw new RuntimeException('PCOV manifest does not match the deployment and source inventory');
     }
-    unset($base);
+}
+
+function mergeManifest(string $manifest, string $deploymentId, array $scope, array $paths): array
+{
+    verifyManifest($manifest, $deploymentId, $scope);
     $result = pcov_manifest_merge($manifest, array_values($paths));
     if (!$result['coverage_complete']) rejectFallback($manifest);
     return $result['coverage'];
@@ -175,12 +197,18 @@ final class AttemptCoverage extends \ArrayObject
 function mergeRecords(string $directory, string $run, array $state, string $deploymentId,
     ?callable $onRecord = null): array
 {
+    $paths = requiredRecordPaths($directory, $state['records'] ?? null);
+    return mergeRecordPaths($paths, $directory, $run, $state, $deploymentId, $onRecord);
+}
+
+/** @internal Called only with the drained, current-run inventory. */
+function mergeRecordPaths(array $paths, string $directory, string $run, array $state, string $deploymentId,
+    ?callable $onRecord): array
+{
     if (!validId($run)) throw new RuntimeException('Invalid PHP coverage run');
     if (($state['identity']['id'] ?? null) !== $deploymentId) {
         throw new RuntimeException('Deployment changed during the suite');
     }
-    $paths = recordPaths($directory, $state['records'] ?? null);
-    checkRecordPairs($directory, $paths);
     $scope = $state['scope'];
     $manifest = $state['manifest'];
     $merged = $byAttempt = [];

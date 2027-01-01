@@ -7,8 +7,10 @@
 set -euo pipefail
 runner=$(cd "$(dirname "$0")" && pwd)
 core=$(cd "$runner/.." && pwd)
-mkdir -p /opt/core/browser-runner
+mkdir -p /opt/core/browser-runner /opt/core/istanbul-coverage/v1 /opt/core/shared-coverage/lib
+cp "$core/shared-coverage/lib/data.cjs" /opt/core/shared-coverage/lib/
 cp "$core/package.json" /opt/core/
+cp "$core/istanbul-coverage/v1/artifacts.cjs" /opt/core/istanbul-coverage/v1/
 cp -R "$runner"/{*.cjs,*.sh,cypress-source,regressions} /opt/core/browser-runner/
 ln -s /opt/core/browser-runner /opt/magelens
 case "$MAGELENS_RUNNER" in

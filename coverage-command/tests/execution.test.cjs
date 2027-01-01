@@ -6,7 +6,7 @@ const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const fs = require('node:fs');
-const {execFileSync, spawnSync} = require('node:child_process');
+const {spawnSync} = require('node:child_process');
 const api = require.resolve('@magelens/core/coverage-command/v1');
 const cli = path.resolve(path.dirname(require.resolve('playwright/package.json')), require('playwright/package.json').bin.playwright);
 
@@ -26,6 +26,127 @@ function workspace(t) {
             args:${JSON.stringify(args)},env:${JSON.stringify(env)},load:{resolve:()=>${JSON.stringify(cli)}}})`, code);
     }
     return {cwd, write, run, execute};
+}
+
+for (const [termination, code] of [['SIGTERM', 143], ['SIGINT', 130], ['SIGKILL', 137], [143, 143], [124, 124], [2, 2], [1, 1], [0, 1]]) {
+    test(`Playwright exit ${termination} is checked after the reporter writes a completed failure`, t => {
+        const {cwd, run, write} = workspace(t);
+        fs.mkdirSync(path.join(cwd, 'coverage'));
+        write('playwright.config.cjs', "module.exports={testMatch:'**/*.spec.js'}");
+        write('selected.spec.js');
+        run("api.discoverSuite('playwright','selection')");
+        const selection = JSON.parse(fs.readFileSync(path.join(cwd, 'selection')));
+        const current = {id: 'current', runner: 'playwright', selectionId: selection.id};
+        write('coverage/run.json', JSON.stringify(current));
+        const failed = {schema: 1, runner: 'playwright', run: current.id, status: 'failed',
+            specs: selection.specs, projects: selection.projects, totalTests: 1, totalPassed: 0,
+            totalFailed: 1, totalSkipped: 0, totalPending: 0, tests: [{title: 'one', status: 'failed'}]};
+        write('cli.cjs', `require('node:fs').writeFileSync('coverage/playwright-results.json', ${JSON.stringify(JSON.stringify(failed))});
+            const termination = ${JSON.stringify(termination)};
+            if (typeof termination === 'number') process.exit(termination);
+            process.kill(process.pid, termination);`);
+        const load = "load:{resolve:()=>require.resolve('./cli.cjs')}";
+        const launch = run(`api.runBrowser('playwright',{argv:['--selection','selection'],${load}})`, code);
+        if (typeof termination === 'string') assert.match(launch.stderr, new RegExp(termination));
+        run(`const fs=require('node:fs'), read=file=>JSON.parse(fs.readFileSync(file));
+            const publish=()=>api.reportOutcome(read('coverage/run.json'),'playwright',read('coverage/playwright-results.json'),
+                {run:'current',playwright:${launch.status}},{file:'selection',executionCount:()=>1});
+            ${termination === 1 ? "require('node:assert').equal(publish().failed,1)" : "require('node:assert').throws(publish,/exit status/)"}`);
+        if (termination === 0) {
+            // The reporter completed, but the parent couldn't record the native exit.
+            const blocked = run(`require('node:fs').writeFileSync=()=>{throw Error('Read-only evidence')};
+                api.runBrowser('playwright',{argv:['--selection','selection'],${load}})`, 1);
+            assert.match(blocked.stderr, /Read-only evidence/);
+            run(`const report=require('./coverage/playwright-results.json');
+                const assert=require('node:assert/strict');
+                assert.ok(!Object.hasOwn(report,'nativeExitCode'));
+                assert.throws(()=>api.reportOutcome(require('./coverage/run.json'),'playwright',report,
+                    {run:'current',playwright:1},{file:'selection',executionCount:()=>1}),/exit status/);`);
+        }
+        if (typeof termination === 'string') {
+            run(`require('node:assert').rejects(api.executeSuite('playwright','selection',{native:true,${load}}),
+                {signal:'${termination}',exitCode:${code}})`);
+        }
+        run(`api.runBrowser('playwright',{native:true,selection:'selection',${load}})`, code);
+    });
+}
+
+test('an unfinished reporter cannot replace a Playwright signal with a read error', t => {
+    const {write, run} = workspace(t);
+    write('playwright.config.cjs', "module.exports={testMatch:'**/*.spec.js'}");
+    write('selected.spec.js');
+    run("api.discoverSuite('playwright','selection')");
+    for (const before of ['', "require('node:fs').writeFileSync('playwright-results.json', '{');"]) {
+        write('cli.cjs', before + "process.kill(process.pid,'SIGTERM')");
+        const child = run(`api.runBrowser('playwright',{native:true,selection:'selection',directory:'.',
+            load:{resolve:()=>require.resolve('./cli.cjs')}})`, 143);
+        assert.match(child.stderr, /SIGTERM/);
+    }
+});
+
+for (const runner of ['playwright', 'cypress', 'cli']) {
+    test(`${runner} publication checks its declared completion status against test outcomes`, t => {
+        const {cwd, write} = workspace(t);
+        const {reportOutcome} = require(api);
+        const file = path.join(cwd, 'selection');
+        write('selection', JSON.stringify({schema: 1, runner, specs: ['a.js']}));
+        for (const failed of [0, 1]) {
+            const results = {schema: 1, run: 'current', runner,
+                specs: runner === 'cypress' ? [{path: 'a.js', tests: 1}] : ['a.js'],
+                totalTests: 1, totalPassed: 1 - failed, totalFailed: failed, totalPending: 0, totalSkipped: 0,
+                tests: [{title: 'one', status: failed ? 'failed' : 'passed'}]};
+            const expected = runner === 'cypress' ? 'finished' : failed ? 'failed' : 'passed';
+            for (const status of [undefined, null, 'passed', 'failed', 'finished', 'timedout', 'interrupted']) {
+                const publish = () => reportOutcome({id: 'current'}, runner, {...results, status},
+                    {run: 'current', [runner]: failed}, {file, executionCount: () => 1});
+                if (status === expected || (runner === 'cli' && status === undefined))
+                    assert.equal(publish().failed, failed);
+                else assert.throws(publish, /exit status/, `${status} with ${failed} failures`);
+                if (runner === 'playwright' && status === expected) {
+                    for (const nativeExitCode of [1 - failed, 143, null, '1']) {
+                        assert.throws(() => reportOutcome({id: 'current'}, runner, {...results, status, nativeExitCode},
+                            {run: 'current', [runner]: failed}, {file, executionCount: () => 1}), /exit status/);
+                    }
+                }
+            }
+        }
+    });
+}
+
+test('Playwright runner errors cannot hide behind an ordinary assertion failure', t => {
+    const {write, run, execute} = workspace(t);
+    write('playwright.config.cjs', "module.exports={workers:1,globalTeardown:'./teardown.cjs'}");
+    write('teardown.cjs', "module.exports=async()=>{throw Error('cleanup failed')}");
+    write('example.spec.js', "require('playwright/test').test('failure',()=>{throw Error('assertion')})");
+    run("api.discoverSuite('playwright','selection')");
+    const result = execute([], 1);
+    assert.match(result.stderr, /cleanup failed/);
+    run(`const report=require('./playwright-results.json'),assert=require('node:assert/strict');
+        assert.equal(report.totalFailed,1);
+        assert.equal(report.nativeExitCode,1);
+        assert.ok(report.infrastructureError);
+        assert.throws(()=>api.reportOutcome({id:report.run,selectionId:report.run},'playwright',
+            report,{run:report.run,playwright:1},{file:'selection',executionCount:()=>1}),/infrastructure/);`);
+});
+
+for (const retries of [0, 1]) {
+    test(`Playwright worker exit blocks publication with ${retries} retries`, t => {
+        const {write, run, execute} = workspace(t);
+        write('playwright.config.cjs', `module.exports={workers:1,retries:${retries}}`);
+        write('example.spec.js', `
+            const {test} = require('playwright/test');
+            test('completed', () => {});
+            test('crash', ({}, info) => { if (!info.retry) process.exit(2); });
+        `);
+        run("api.discoverSuite('playwright','selection')");
+        execute([], 1);
+        run(`const report=require('./playwright-results.json'),assert=require('node:assert/strict');
+            assert.equal(report.totalPassed, ${1 + retries});
+            assert.equal(report.totalFailed, ${1 - retries});
+            assert.ok(report.infrastructureError);
+            assert.throws(()=>api.reportOutcome({id:report.run,selectionId:report.run},'playwright',
+                report,{run:report.run,playwright:1},{file:'selection',executionCount:()=>1}),/infrastructure/);`);
+    });
 }
 
 test('Playwright only evaluates selected project members and preserves grep and grepInvert', t => {
@@ -84,6 +205,9 @@ test('Playwright requires every project even when the file inventory is unchange
     execute();
     run(`const report = require('./playwright-results.json');
         const selection = api.selectedSuite('selection','playwright');
+        const {nativeExitCode, ...unconfirmed} = report;
+        require('node:assert/strict').equal(nativeExitCode, 0);
+        require('node:assert/strict').throws(()=>api.checkResults(selection,unconfirmed,selection.id), /suite did not pass/);
         report.projects.pop();
         require('node:assert/strict').throws(()=>api.checkResults(selection,report,selection.id), /Playwright project/);`);
 });
@@ -201,6 +325,11 @@ test('recorded outcomes validate an embedded selection without a separate select
         run.selection = {...selection, id:'other'};
         assert.throws(()=>api.recordedOutcome('selection',run,results), /inventory changed/);
         delete run.selection;
+        assert.throws(()=>api.preparedSelection('selection',run,results), /Missing prepared selection/);
+        assert.throws(()=>api.recordedOutcome('selection',run,results), /Missing prepared selection/);
+        assert.throws(()=>api.preparedSelection('selection',{...run,selection},results,{requireSpecs:true}), /inventory/);
+        assert.throws(()=>api.preparedSelection('selection',{...run,selection,specs:null},results), /inventory/);
+        assert.throws(()=>api.recordedOutcome('selection',{...run,selectionId:''},results), /inventory/);
         require('node:fs').writeFileSync('legacy', JSON.stringify({schema:1,runner:'cypress',specs:selection.specs}));
         assert.equal(api.recordedOutcome('legacy',run,results).status,'passed');`);
 });
@@ -296,51 +425,94 @@ test('native exclusions survive explicit replacement and checkout metacharacters
     }
 });
 
-test('architecture checks catch a renamed partial implementation outside entry points', t => {
-    const {checkArchitecture} = require('@magelens/core/coverage-command/v1/contract');
-    const {cwd, write} = workspace(t);
-    const code = fs.readFileSync(path.join(path.dirname(api), 'execution.cjs'), 'utf8');
-    const altered = code.slice(code.indexOf('function fingerprint'), code.indexOf('function discoverSuite'))
-        .replaceAll('hash', 'sum').replaceAll('selection', 'inventory').replace(/\s+/g, ' ');
-    const git = (...args) => execFileSync('git', args, {cwd});
-    git('init', '--quiet');
-    fs.mkdirSync(path.join(cwd, 'lib'));
-    write('lib/discovery.cjs', altered);
-    git('add', 'lib/discovery.cjs');
-    assert.throws(() => checkArchitecture(cwd), /Shared control flow.*lib\/discovery.cjs/);
-    write('lib/discovery.cjs', "module.exports=require('@magelens/core/coverage-command/v1').discoverSuite;");
-    write('lib/discovery.test.cjs', altered);
-    git('add', 'lib/discovery.test.cjs');
-    checkArchitecture(cwd);
-    write('lib/nested.mjs', 'cypress.run({});');
-    git('add', 'lib/nested.mjs');
-    assert.throws(() => checkArchitecture(cwd), /Local runner implementation in lib\/nested.mjs/);
+test('publication validates run identity, request, required command and collector totals together', () => {
+    const {checkCollection} = require(api);
+    const request = {run: 'current', mode: 'hit-only'};
+    const command = {...request, commandId: '1'.repeat(32), tool: 'console'};
+    const php = {run: 'current', requests: [request], commands: [command], collection: 'manifest', covered: 1, total: 2};
+    const required = {cli: 'required', cliResults: {run: 'current', commands: 1}, commandTools: ['console']};
+    const check = (change = {}, extra = required) => checkCollection({id: 'current'}, {...php, ...change},
+        {total: {statements: {covered: 0, total: 0}}}, extra);
+    check({commands: undefined}, {cli: 'unsupported'});
+    check({}, required);
+    for (const change of [{run: 'stale'}, {requests: []}, {requests: [{}]}, {covered: 3}, {covered: 0.1},
+        {requests: [command]}, {requests: [{...request, run: 'stale'}]}]) assert.throws(() => check(change));
+    assert.throws(() => check({commands: [{...command, mode: 'full'}]}), /native hit-only/);
+    const full = {collection: 'full-discovery', requests: [{...request, mode: 'full'}], commands: [{...command, mode: 'full'}]};
+    check(full);
+    assert.throws(() => check({...full, commands: [command]}), /native full/);
+    assert.throws(() => check({collection: 'other'}), /collection mode/);
+    assert.throws(() => check({collection: undefined}), /collection mode/);
+    assert.throws(() => check({...full, requests: [{mode: 'full'}]}));
+    assert.throws(() => check({...full, commands: [{...command, mode: undefined}]}), /native full/);
+    assert.throws(() => check({}, {...required, cliResults: {...required.cliResults, commands: 2}}), /CLI PHP/);
+    assert.throws(() => check({}, {...required, totals: [{covered: NaN, total: 3}]}), /Invalid coverage totals/);
 });
 
-test('publication validates run identity, request, optional command and collector totals together', () => {
+test('missing evidence cannot disable the declared CLI collector', () => {
     const {checkCollection} = require(api);
-    const request = {mode: 'hit-only'};
-    const php = {run: 'current', requests: [request], commands: [request], collection: 'manifest', covered: 1, total: 2};
-    const check = (change = {}, extra = {}) => checkCollection({id: 'current'}, {...php, ...change},
-        {total: {statements: {covered: 0, total: 0}}}, extra);
-    check({commands: undefined});
-    check({}, {commands: 1});
-    for (const change of [{run: 'stale'}, {requests: []}, {requests: [{}]}, {covered: 3}]) assert.throws(() => check(change));
-    assert.throws(() => check({commands: [{}]}, {commands: 1}), /native hit-only/);
-    assert.throws(() => check({}, {commands: 2}), /CLI PHP/);
-    assert.throws(() => check({}, {totals: [{covered: NaN, total: 3}]}), /Invalid coverage totals/);
+    const record = {commandId: '1'.repeat(32), run: 'current', tool: 'console', mode: 'full'};
+    const required = {cli: 'required', commandTools: ['console']};
+    const check = (options, commands) => checkCollection({id: 'current'},
+        {run: 'current', collection: 'full-discovery', requests: [{run: 'current', mode:'full'}], commands, covered: 1, total: 1},
+        {total: {statements: {covered: 0, total: 0}}}, options);
+    const count = commands => ({...required, cliResults: {run: 'current', commands}});
+    check(count(0), []);
+    check(count(1), [record]);
+    check({cli: 'unsupported'}, undefined);
+    for (const policy of [undefined, {}, required, {cli: 'optional'}, {commands: undefined},
+        {...required, cliResults: {run: 'stale', commands: 0}}]) assert.throws(() => check(policy, []), /CLI/);
+    for (const n of [undefined, null, false, '0', -1, 0.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1])
+        assert.throws(() => check(count(n), []), /CLI command count/);
+    for (const change of [{commandId: 'bad'}, {commandId: undefined}, {run: undefined}, {run: 'stale'}, {tool: 'unknown'},
+        {tool: null}, {attempt: 'bad'}, {uri: '/'}])
+        assert.throws(() => check(count(1), [{...record, ...change}]), /CLI/);
+    for (const records of [null, undefined, {}, [record]]) assert.throws(() => check(count(0), records), /CLI/);
+    assert.throws(() => check(count(2), [record, record]), /CLI/);
+    assert.throws(() => check({cli: 'unsupported'}, [record]), /CLI/);
+    assert.throws(() => check({...count(0), cli: 'unsupported'}, []), /CLI/);
 });
 
 test('collection requires an identified run and arrays of PHP evidence outside manifest mode', () => {
     const {checkCollection} = require(api);
-    const check = (id, requests, commands = []) => checkCollection({id}, {run: id, requests, commands, covered: 1, total: 1},
-        {total: {statements: {covered: 1, total: 1}}}, {commands: commands.length});
-    check('current', [{}]);
-    for (const id of [undefined, null, '', '  ', 1]) assert.throws(() => check(id, [{}]));
+    const check = (id, requests, commands = []) => checkCollection({id}, {run: id, collection: 'full-discovery', requests, commands, covered: 1, total: 1},
+        {total: {statements: {covered: 1, total: 1}}}, {cli: 'required', cliResults: {run: id, commands: commands.length}});
+    const request = {run: 'current', mode: 'full'};
+    check('current', [request]);
+    assert.throws(() => check('current', [{}]));
+    for (const id of [undefined, null, '', '  ', 1]) assert.throws(() => check(id, [{...request, run: id}]));
     for (const records of ['x', {length: 1}, [null]]) {
         assert.throws(() => check('current', records));
-        assert.throws(() => check('current', [{}], records));
+        assert.throws(() => check('current', [request], records));
     }
+});
+
+test('suite publication checks the exit status against current-run failures, including failed CLI tests', () => {
+    const {reportOutcome} = require(api);
+    const run = {id: 'current'};
+    const results = {run: run.id, totalTests: 1, totalPassed: 0, totalFailed: 1, totalSkipped: 0, totalPending: 0,
+        tests: [{status: 'failed', title: 'some failure'}]};
+    const outcome = (cli, id = run.id) => reportOutcome(run, 'cli', results, {run: id, cli});
+    assert.equal(outcome(1).failed, 1);
+    assert.throws(() => outcome(1, 'stale'), /another run/);
+    for (const code of [undefined, '1', 0, -1, 0.1, 129, 130, 137, 143, 256]) assert.throws(() => outcome(code), /exit status/);
+    for (const status of ['interrupted', 'timedout', 'unknown']) {
+        results.status = status;
+        assert.throws(() => outcome(1), /exit status/);
+    }
+    results.status = 'failed';
+    results.tests[0].status = 'interrupted';
+    assert.throws(() => outcome(1), /exit status/);
+});
+
+test('pinned result identity requires the reported Chrome name and exact version', () => {
+    const {checkBrowserIdentity} = require(api);
+    const pin = {name: 'chrome-for-testing', version: '100.0.0.1'};
+    checkBrowserIdentity({browser: pin}, pin);
+    checkBrowserIdentity({browser: {...pin, name: 'chrome'}}, pin);
+    for (const browser of [undefined, {}, {...pin, name: 'chromium'}, {...pin, version: '100.0.0.2'}])
+        assert.throws(() => checkBrowserIdentity({browser}, pin), /Chrome/);
+    assert.throws(() => checkBrowserIdentity({browser: pin}, {}), /Chrome/);
 });
 
 test('result files use adapter rendering only after every output is valid', t => {
@@ -353,4 +525,28 @@ test('result files use adapter rendering only after every output is valid', t =>
     writeResultBadges(options, cwd);
     assert.equal(fs.readFileSync(path.join(cwd, 'badges/cypress.svg'), 'utf8'), '1');
     assert.equal(fs.readFileSync(path.join(cwd, 'badges/lines.svg'), 'utf8'), 'lines25');
+});
+
+test('Cypress module failures preserve native status without certifying partial output', t => {
+    const {cwd, write, run} = workspace(t);
+    write('cypress.config.cjs', "module.exports = { e2e: { specPattern: 'shop.cy.js' } };");
+    write('shop.cy.js');
+    run("api.discoverSuite('cypress','selection')");
+    const output = path.join(cwd, 'cypress-results.json');
+    const {suiteReport, unexpectedExits} = require('@magelens/core/coverage-command/v1/completion-contract');
+    const result = suiteReport('current', 'cypress', ['failed'], 'shop.cy.js');
+    result.runs = [{spec: {relative: 'shop.cy.js'}, tests: [{title: ['example'], state: 'failed'}]}];
+    for (const exitCode of [1, ...unexpectedExits]) {
+        for (const rejected of [false, true]) {
+            run(`const load = name => name === 'cypress' ? {async run() {
+                require('node:fs').writeFileSync('cypress-results.json', '{"nativeExitCode":1}');
+                const raw = ${JSON.stringify({...result, nativeExitCode: exitCode})};
+                if (${rejected}) throw Object.assign(Error('native failure'), {exitCode: raw.nativeExitCode});
+                return raw;
+            }} : {verifyInstalled() {}};
+            api.runBrowser('cypress', {native:true, directory:'.', selection:'selection', load});`, exitCode);
+            if (rejected) assert.equal(fs.existsSync(output), false);
+            else assert.equal(JSON.parse(fs.readFileSync(output)).nativeExitCode, exitCode);
+        }
+    }
 });

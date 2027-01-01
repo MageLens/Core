@@ -3,6 +3,7 @@
 // License: see LICENSE in the repository root.
 
 const fs = require('node:fs');
+const {readJson} = require('../../shared-coverage/lib/data.cjs');
 const path = require('node:path');
 const {validateScopeConfig} = require('../../istanbul-coverage/v1/config.cjs');
 
@@ -19,9 +20,13 @@ function checkObject(value, label) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(label + ' must be an object');
 }
 
+function validRelativePath(name) {
+    return typeof name === 'string' && !/[\\:\x00-\x1f]/.test(name) &&
+        !name.split('/').some(part => !part || part === '.' || part === '..');
+}
+
 function checkPattern(pattern) {
-    if (typeof pattern !== 'string' || !pattern.trim() || pattern.startsWith('!') || /[\\\x00-\x1f:]/.test(pattern) ||
-        pattern.split('/').some(part => !part || part === '.' || part === '..') ||
+    if (!validRelativePath(pattern) || !pattern.trim() || pattern.startsWith('!') ||
         /(?:^|[/{,(|])\.\.(?:[/},)|]|$)/.test(pattern)) {
         throw new Error('Invalid checkout-relative test pattern: ' + pattern);
     }
@@ -48,7 +53,7 @@ function validateConfig(config) {
     const seen = [];
     for (const root of vendorRoots) {
         if (typeof root !== 'string' || !/^vendor\/[a-zA-Z0-9_-]+\/[a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_-]+)*$/.test(root)
-            || root.split('/').some(part => part === '.' || part === '..')
+            || !validRelativePath(root)
             || seen.some(other => other === root || other.startsWith(root + '/') || root.startsWith(other + '/'))) {
             throw new Error('Invalid or overlapping vendor coverage root: ' + root);
         }
@@ -59,16 +64,17 @@ function validateConfig(config) {
 }
 
 function readConfig(file = 'coverage.config.json') {
-    return validateConfig(fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {});
+    return validateConfig(fs.existsSync(file) ? readJson(file) : {});
 }
 
-function vendorRoots(source, config) {
+function vendorRoots(source, config, {required = false} = {}) {
     const base = path.resolve(source);
     return (validateConfig(config).vendorRoots ?? []).filter(root => {
         let current = base;
         for (const part of root.split('/')) {
             current = path.join(current, part);
             const stat = fs.lstatSync(current, {throwIfNoEntry: false});
+            if (!stat && required) throw new Error('Missing vendor coverage root: ' + root);
             if (!stat) return false;
             if (!stat.isDirectory()) throw new Error('Symlinked or invalid vendor directory: ' + current);
         }
@@ -86,4 +92,20 @@ function specPatterns(runner, {config = {}, defaults = []} = {}) {
     return [...new Set([roots[runner], ...defaults])];
 }
 
-module.exports = {readConfig, validateConfig, vendorRoots, specPatterns, checkPattern, checkRunner};
+// Source coverage and native spec discovery have different inventories.
+// Helpers may be inventoried for explicit exclusions without being measured.
+function sourceExclusion({directories = [], script = /\.[cm]?[jt]s$/, testSuffix = false, supportTrees = false, exclude} = {}) {
+    const ignored = new Set(directories);
+    const suffixes = testSuffix ? ['cy', 'spec', 'test'] : ['cy', 'spec'];
+    return (file, options = {}) => {
+        const name = file.replaceAll('\\', '/');
+        const parts = name.split('/');
+        const basename = parts.pop();
+        if (parts.some(part => ignored.has(part)) || exclude?.(name, options)) return true;
+        const code = script.test(basename);
+        if (!options.includeSupport && (supportTrees || code) && parts.some(part => Object.hasOwn(roots, part))) return true;
+        return code && suffixes.some(suffix => basename.slice(0, basename.lastIndexOf('.')).endsWith('.' + suffix));
+    };
+}
+
+module.exports = {validRelativePath, sourceExclusion, readConfig, validateConfig, vendorRoots, specPatterns, checkPattern, checkRunner};

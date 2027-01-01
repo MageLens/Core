@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const {createScope, browserInputs, mergeCounters, mergeCoverage} = require('@magelens/core/istanbul-coverage/v1');
+const {createScope, browserInputs, digest, mergeCounters, mergeCoverage} = require('@magelens/core/istanbul-coverage/v1');
 
 const sourceRoot = path.resolve('src');
 const app = path.join(sourceRoot, 'app.js');
@@ -24,6 +24,14 @@ function fixture() {
     return {runId: 'current', scope: {run: 'current', ...scope},
         baseline: {[app]: counters(app), [library]: counters(library)}, inputs: [{[app]: counters(app, 1)}]};
 }
+
+test('digest preserves exact bytes and hexadecimal SHA-256 across UTF-8 strings and buffers', () => {
+    const source = 'café\r\n\0';
+    assert.equal(digest(source), require('node:crypto').hash('sha256', source));
+    assert.equal(digest(Buffer.from(source)), digest(source));
+    const binary = Buffer.from([255, 0, 0x80]);
+    assert.equal(digest(binary), require('node:crypto').hash('sha256', binary));
+});
 
 test('scope validates the selected inventory, exclusions, replacements and required assets', () => {
     const exclude = {path: 'app.js', reason: 'duplicate', replacement: 'lib.js'};
@@ -306,4 +314,45 @@ test('ignoring the if arm can leave only an implicit else', () => {
     file.branchMap[0].locations = [{start: {}, end: {}}];
     file.b[0] = [0];
     assert.equal(mergeCoverage(input).libraries.getCoverageSummary().branches.total, 1);
+});
+
+test('browser reporting binds both prepared files, retains inputs on request and renders each group', t => {
+    const {reportBrowser} = require('@magelens/core/istanbul-coverage/v1');
+    const previous = process.cwd();
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'evidence '));
+    process.chdir(cwd);
+    t.after(() => { process.chdir(previous); fs.rmSync(cwd, {force:true, recursive:true}); });
+    for (const dir of ['.runtime', 'coverage', '.nyc_output']) fs.mkdirSync(dir);
+    const {baseline, scope, inputs} = fixture();
+    const write = (file, data) => {
+        const bytes = JSON.stringify(data);
+        fs.writeFileSync(file, bytes);
+        return digest(bytes);
+    };
+    const run = {id: 'current', runner: 'cypress', javascriptScopeHash: write('coverage/javascript-scope.json',scope),
+        javascriptBaselineHash: write('.runtime/js-baseline.json',baseline)};
+    write('.nyc_output/out.json',inputs[0]);
+    const pages = [];
+    const publish = () => reportBrowser(run, {sourceRoot, aggregate:false, createContext: ({dir}) => dir,
+        reports: {create: name => ({execute: dir => pages.push([dir,name])})}});
+    assert.equal(publish().all.statements.total, 2);
+    assert.deepEqual(pages.filter(([,name]) => name === 'text-summary'), [['coverage/js','text-summary']]);
+    assert.deepEqual(JSON.parse(fs.readFileSync('.nyc_output/out.json')),inputs[0]);
+    assert.equal(JSON.parse(fs.readFileSync('coverage/javascript-summary.json')).run,run.id);
+    fs.appendFileSync('.runtime/js-baseline.json',' ');
+    assert.throws(publish,/JavaScript baseline changed/);
+    fs.unlinkSync('.runtime/js-baseline.json');
+    fs.symlinkSync('../coverage/javascript-scope.json','.runtime/js-baseline.json');
+    assert.throws(publish,/regular JavaScript baseline/);
+});
+
+test('source selection preserves configured and intrinsic exclusion priority and source-relative paths', () => {
+    const {createSourceScope} = require('@magelens/core/istanbul-coverage/v1');
+    const input = ['src/a.js', 'src\\lib\\helper.js', 'src/styles.css'];
+    const config = {exclude: [{path: 'lib/helper.js', reason: 'bundled'}]};
+    const policy = {accept: file => file.endsWith('.js'), exclude: file => file.startsWith('lib/'), reason: 'helper'};
+    const selected = createSourceScope(input, config, policy);
+    assert.deepEqual(selected.included.map(f => f.path), ['a.js']);
+    assert.equal(selected.excluded[0].reason, 'helper');
+    assert.equal(createSourceScope(input, config, {...policy, configuredFirst: true}).excluded[0].reason, 'bundled');
 });

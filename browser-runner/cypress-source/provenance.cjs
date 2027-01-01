@@ -4,7 +4,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const {createHash} = require('node:crypto');
+const {digest} = require('../../istanbul-coverage/v1/artifacts.cjs');
 const {execFileSync} = require('node:child_process');
 const {createRequire} = require('node:module');
 const assert = require('node:assert/strict');
@@ -12,7 +12,7 @@ const {cypress: version} = require('../../package.json').peerDependencies;
 const source = {version, commit: 'c76d1081b5fc4993942df5a92c2e83f49ad057ad', buildNode: 'v24.24.0'};
 function provenance(architecture = process.arch) {
     return {...source, distribution: 'MageLens source build', repository: 'https://github.com/cypress-io/cypress', architecture,
-        patchSha256: createHash('sha256').update(fs.readFileSync(path.join(__dirname, 'runner-fixes.patch'))).digest('hex')};
+        patchSha256: digest(fs.readFileSync(path.join(__dirname, 'runner-fixes.patch')))};
 }
 function verifyCypress(version) {
     assert.equal(version, source.version, 'Cypress must match the pinned Core source build');
@@ -41,7 +41,7 @@ function verifyInstalled() {
         fs.accessSync(executable, fs.constants.X_OK);
         const file = path.join(path.dirname(executable), 'magelens-build.json');
         assert.ok(fs.lstatSync(file).isFile(), 'Expected build metadata beside the selected executable');
-        const actual = JSON.parse(fs.readFileSync(file));
+        const actual = require('../../shared-coverage/lib/data.cjs').readJson(file);
         assert.deepEqual(actual, provenance());
         return actual;
     } catch (cause) {

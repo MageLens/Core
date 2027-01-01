@@ -256,6 +256,20 @@ test('extended settings and target travel together through a locked external ses
     assert.equal(f.exists('lock'), false);
 });
 
+test('a session callback cannot replace the requested target during runner repair', t => {
+    const f = workspace(t);
+    fs.mkdirSync(path.join(f.cwd, 'other'));
+    const record = `v2 server\n1 application damaged external\n${f.cwd}\n`;
+    f.write('profile', record);
+    const repair = 'adapter_session_settings() { target=$CORE_TARGET; }\n' +
+        'core_check_session_replacement profile application "$1" 1';
+    const refused = f.run(repair, [path.join(f.cwd, 'other')]);
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, /same target/);
+    assert.equal(f.read('profile'), record);
+    assert.equal(f.run(repair, [f.cwd]).status, 0);
+});
+
 test('installation evidence and owned locks are checked before setup or handoff', t => {
     const f = workspace(t);
     const setup = `mkdir .runtime
@@ -279,4 +293,228 @@ core_release_reservation "$PWD" session`);
     assert.equal(owned.status, 0, owned.stderr);
     assert.equal(fs.lstatSync(path.join(f.cwd, '.runtime/workflow.lock'), {throwIfNoEntry: false}), undefined);
     assert.equal(f.run('core_lock_checkout "$PWD"').status, 0);
+});
+
+test('installed runner assertions fail closed and installation can repair only the selected checkout', t => {
+    const f = workspace(t);
+    fs.mkdirSync(path.join(f.cwd, '.runtime'));
+    f.write('.runtime/installed', 'ok\n');
+    f.save();
+    const install = `
+CORE_INSTALL_FLAGS='runner demo playwright'
+core_install_options "$@"
+core_select_installation profile "$LEGACY" "$CHOICE" keep
+echo "$CORE_RUNNER $CORE_KIND"
+`;
+    const run = (args, LEGACY = 'cypress', CHOICE = '') => f.run(install, args, {LEGACY, CHOICE});
+    assert.equal(f.run('core_saved_runner profile playwright').status, 1);
+    assert.equal(f.run('core_saved_runner profile cypress playwright').status, 1);
+    assert.equal(run([], 'playwright').status, 1);
+    assert.equal(run(['--runner=cypress'], 'playwright').stdout, 'cypress application\n');
+    assert.equal(run([], 'cypress', 'playwright').stdout, 'playwright application\n');
+    assert.equal(run(['--runner=cypress'], 'cypress', 'playwright').stdout, 'cypress application\n');
+    assert.equal(run(['--demo', '--playwright']).status, 1);
+    const demo = legacy => f.run(install.replace(' keep', ' keep allow-demo'), ['--demo', '--playwright'],
+        {LEGACY: legacy, CHOICE: ''});
+    assert.equal(demo('cypress').stdout, 'playwright demo\n');
+    assert.equal(demo('playwright').status, 1);
+    const invalid = '1 application unknown managed\n' + f.cwd + '\n';
+    f.write('profile', invalid);
+    assert.equal(demo('cypress').status, 1);
+    assert.equal(f.run(command).status, 1);
+    assert.equal(run([]).status, 1);
+    assert.equal(run(['--playwright']).stdout, 'playwright application\n');
+    assert.equal(f.read('profile'), invalid, 'selection must not publish a profile');
+    f.write('profile', invalid.replace('unknown', ''));
+    assert.equal(run([]).status, 1);
+    assert.equal(run(['--playwright']).stdout, 'playwright application\n');
+    f.write('profile', invalid.replace('application', 'demo'));
+    assert.equal(run(['--playwright'], '').stdout, 'playwright demo\n');
+    assert.equal(f.run(install.replace(' keep', ' default'), ['--playwright'], {LEGACY: '', CHOICE: ''}).status, 1);
+    for (const data of ['bad\n', invalid.replace('1 ', '2 '), invalid.replace('managed', 'external'),
+        invalid.replace(f.cwd, '/'), invalid + 'other\n', invalid.replace('unknown', 'unk\0nown')]) {
+        f.write('profile', data);
+        const result = run(['--playwright']);
+        assert.equal(result.status, 1, data);
+        assert.match(result.stderr, /restore|conflict/i);
+        assert.equal(f.read('profile'), data);
+    }
+    fs.unlinkSync(path.join(f.cwd, 'profile'));
+    fs.symlinkSync('missing', path.join(f.cwd, 'profile'));
+    assert.equal(run(['--playwright']).status, 1);
+});
+
+test('legacy migration and atomic runner projections preserve the last completed selection on interrupted reinstall', t => {
+    const f = workspace(t);
+    fs.mkdirSync(path.join(f.cwd, '.runtime'));
+    f.write('.runtime/installed', 'ok\n');
+    const install = `
+CORE_INSTALL_FLAGS='runner playwright demo'
+core_install_options "$@"
+core_select_installation profile "$LEGACY" '' keep
+core_lock_checkout "$PWD"
+core_project_runner .runtime/runner
+core_project_runner .runtime/settings theme 'platform runtime'
+[[ -z "$INTERRUPT" ]] || exit 130
+core_save_profile profile "$CORE_KIND" "$CORE_RUNNER" managed "$PWD"`;
+    const run = (args, LEGACY, INTERRUPT = '') => f.run(install, args, {LEGACY, INTERRUPT});
+    assert.equal(run([], 'playwright').status, 0);
+    assert.equal(f.read('.runtime/settings'), 'theme playwright platform runtime\n');
+    const profile = f.read('profile');
+    assert.equal(run(['--runner=cypress'], 'playwright', 'yes').status, 130);
+    assert.equal(f.read('profile'), profile);
+    assert.equal(f.exists('.runtime/workflow.lock'), false);
+    assert.equal(run(['--runner=cypress'], 'cypress').status, 0);
+    assert.equal(f.read('.runtime/runner'), 'cypress\n');
+    assert.equal(f.run(hooks + command, ['--runner=cypress']).status, 0);
+    assert.equal(run(['--playwright'], 'cypress').status, 0);
+    assert.equal(f.run(hooks + command, ['--runner=playwright']).status, 0);
+});
+
+test('legacy projection parsing rejects ambiguous and redirected records', t => {
+    const f = workspace(t);
+    const read = 'core_read_projection legacy theme runner rest; echo "$runner"';
+    f.write('legacy', 'theme cypress platform runtime\n');
+    assert.equal(f.run(read).stdout, 'cypress\n');
+    for (const value of ['theme cy\0press\n', 'theme cypress\nother\n', 'theme cypress\nother', '']) {
+        f.write('legacy', value);
+        assert.equal(f.run(read).status, 1);
+    }
+    fs.symlinkSync('legacy', path.join(f.cwd, 'link'));
+    assert.equal(f.run('core_read_projection link runner').status, 1);
+});
+
+test('a runner-only projection can be rebuilt with an explicit installer selection', t => {
+    const f = workspace(t);
+    f.save();
+    const read = 'core_read_environment profile "" BROWSER runner\n';
+    const install = 'CORE_CHECK_STATE=install\n' + read + 'core_install_options "$@"\n' +
+        'core_select_installation profile "$CORE_LEGACY_RUNNER" "" keep\n' +
+        'core_project_runner runner';
+    for (const data of ['', ' \t \n', 'playwright\ncypress\n', 'cy\0press\n']) {
+        f.write('runner', data);
+        assert.equal(f.run(read).status, 1);
+        assert.equal(f.run(install).status, 1);
+        assert.equal(f.read('runner'), data);
+        const switchKind = install.replace(' keep', ' keep allow-demo');
+        assert.equal(f.run(switchKind, ['--demo', '--playwright']).status, 1);
+        assert.equal(f.read('runner'), data);
+        assert.equal(f.run(install, ['--playwright']).status, 0);
+        assert.equal(f.read('runner'), 'playwright\n');
+    }
+});
+
+test('installation cannot interpret an incomplete multi-field legacy record as a new environment', t => {
+    const f = workspace(t);
+    const read = 'CORE_REQUIRE_LEGACY_RUNNER=1 core_read_environment profile "" BROWSER';
+    assert.equal(f.run(read).status, 1);
+    assert.equal(f.run('CORE_CHECK_STATE=install\n' + read + '\ncore_install_options --playwright').status, 1);
+});
+
+test('fixture cleanup keeps its marker on failure and runs exactly once after recovery', t => {
+    const f = workspace(t);
+    const setup = `
+mkdir -p .runtime coverage
+hooks() {
+    [[ $1 == adapter ]] && core_fixtures_active || return 7
+    echo "$2" >> calls
+    [[ "$2" != "$FAIL" ]] || return 17
+    if [[ $2 == prepare ]]; then echo '{"items":[]}'; fi
+}
+`;
+    const prepare = setup + 'core_prepare_fixtures hooks adapter';
+    const cleanup = setup + 'core_cleanup_fixtures hooks adapter';
+    for (const FAIL of ['before', 'prepare']) {
+        assert.equal(f.run(prepare, [], {FAIL}).status, 17);
+        assert.equal(f.run('core_cleanup_pending').status, 0);
+        assert.equal(f.run(cleanup, [], {FAIL: 'cleanup'}).status, 17);
+        assert.equal(f.run('core_fixtures_active').status, 0);
+        assert.equal(f.run(cleanup, [], {FAIL: ''}).status, 0);
+        assert.equal(f.run('core_cleanup_pending').status, 1);
+    }
+    f.write('calls', '');
+    assert.equal(f.run(prepare, [], {FAIL: ''}).status, 0);
+    assert.deepEqual(JSON.parse(f.read('coverage/project-fixtures.json')), {items: []});
+    assert.equal(f.run(cleanup, [], {FAIL: ''}).status, 0);
+    assert.equal(f.run(cleanup, [], {FAIL: ''}).status, 0);
+    assert.equal(f.read('calls'), 'before\nprepare\ncleanup\n');
+});
+
+test('manifest precedes collection and cleanup stops only an active collection', t => {
+    const f = workspace(t);
+    const setup = `
+mkdir -p coverage
+execute() {
+    echo "$*" >> calls
+    [[ $2 != "$FAIL" ]] || return 25
+    case \${3:-} in
+        start) touch coverage/.active-run ;;
+        stop) rm coverage/.active-run ;;
+    esac
+}
+`;
+    const start = setup + 'core_start_collection /tools execute php';
+    const stop = setup + 'core_stop_collection execute php /tools/collection.php';
+    assert.equal(f.run(start, [], {FAIL: '/tools/manifest.php'}).status, 25);
+    assert.equal(f.run(stop, [], {FAIL: ''}).status, 0);
+    assert.equal(f.read('calls'), 'php /tools/manifest.php\n');
+    f.write('calls', '');
+    assert.equal(f.run(start, [], {FAIL: ''}).status, 0);
+    assert.equal(f.run('core_cleanup_pending').status, 0);
+    assert.equal(f.run(stop, [], {FAIL: '/tools/collection.php'}).status, 25);
+    assert.equal(f.run('core_cleanup_pending').status, 0);
+    assert.equal(f.run(stop, [], {FAIL: ''}).status, 0);
+    assert.equal(f.run('core_cleanup_pending').status, 1);
+    assert.equal(f.read('calls'), 'php /tools/manifest.php\nphp /tools/collection.php start\n' +
+        'php /tools/collection.php stop\nphp /tools/collection.php stop\n');
+});
+
+test('runner ID checks the JSON value before shell command substitution strips newlines', t => {
+    const f = workspace(t);
+    const id = '1'.repeat(32);
+    fs.mkdirSync(path.join(f.cwd, 'node_modules/@magelens'), {recursive: true});
+    fs.symlinkSync(path.resolve(__dirname, '../..'), path.join(f.cwd, 'node_modules/@magelens/core'), 'dir');
+    fs.mkdirSync(path.join(f.cwd, 'coverage'));
+    for (const value of [id, id + '\n', null, {id}, [id]]) {
+        f.write('coverage/run.json', JSON.stringify({id: value}));
+        const result = f.run('core_run_id');
+        assert.equal(result.status, value === id ? 0 : 1, JSON.stringify(value));
+        assert.equal(result.stdout, value === id ? id + '\n' : '');
+    }
+});
+
+test('a failed or malformed runner read cannot identify a run for publication', t => {
+    const f = workspace(t);
+    const id = 'a'.repeat(32);
+    const command = 'runner() { echo "$ID"; return "$STATUS"; }\ncore_run_id runner';
+    assert.equal(f.run(command, [], {ID: id, STATUS: '0'}).stdout.trim(), id);
+    for (const [ID, STATUS] of [[id, '1'], ['', '0'], [id + '0', '0'], ['z'.repeat(32), '0']]) {
+        const result = f.run(command, [], {ID, STATUS});
+        assert.equal(result.status, 1);
+        assert.equal(result.stdout, '');
+        assert.match(result.stderr, /Cannot read the current run ID/);
+    }
+});
+
+test('adapter runner fixture exercises the real discovery transport and propagates warm-up and suite failures', t => {
+    const f = workspace(t);
+    const script = `
+source "$COMPOSE"
+source "$STUB"
+dc() { echo "$*"; return 3; }
+adapter_test_selection() { return 23; }
+`;
+    const run = (command, TEST_FAILURE = '') => f.run(script + command, [], {
+        COMPOSE: require.resolve('@magelens/core/compose-project/v1'),
+        STUB: require.resolve('@magelens/core/coverage-command/v1/runner-stub.sh'), TEST_FAILURE
+    });
+    const result = run('dc_probe node check');
+    assert.equal(result.status, 3);
+    assert.match(result.stdout, /run --rm --no-deps -T runner node check/);
+    for (const program of ['run-browser', 'run-playwright']) {
+        const invoke = 'core_test_browser "node bin/' + program + '.cjs ';
+        assert.equal(run(invoke + '--warmup"').status, 0);
+        assert.equal(run(invoke + '--warmup"', 'warmup').status, 124);
+        assert.equal(run(invoke + '--selection saved"').status, 23);
+    }
 });
