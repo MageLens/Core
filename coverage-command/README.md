@@ -129,7 +129,7 @@ The runner waits for queued commands and `close()`, records transport failures s
 
 Playwright discovery starts with the default projects and includes their dependencies and teardowns. Projects marked `default: false` participate only when required by those projects. If the selected projects have no specs, discovery exits 3.
 
-Playwright applies `testMatch`, `testIgnore` and Git ignore rules during discovery. Execution uses each project's saved file list and test directory. It also restores the original root directory because Playwright includes root-relative paths in the titles that grep matches. Relative snapshot directories, snapshot templates, screenshot styles and `webServer.cwd` paths resolve from the checkout configuration at both project and top level. Global setup and teardown scripts resolve first as local files, then as modules from the checkout.
+Playwright applies `testMatch`, `testIgnore` and Git ignore rules during discovery. Matching file links fail discovery with exit 1, even beside regular specs. Discovery skips directory links and linked ignore files. The configuration and test directories must be physical paths inside the checkout. Execution uses each project's saved file list and test directory. It also restores the original root directory because Playwright includes root-relative paths in the titles that grep matches. Relative snapshot directories, snapshot templates, screenshot styles and `webServer.cwd` paths resolve from the checkout configuration at both project and top level. Global setup and teardown scripts resolve first as local files, then as modules from the checkout.
 
 Playwright plans and reports list each project's name and checkout-relative specs in configuration order. Each project must account for its own files, including files shared with other projects. A project's configured `grep` or `grepInvert` can leave it with an empty file list. Playwright includes global configuration tags in grep titles in their configured order. Run discovery again if the tags, their order, the expressions or their flags change, or if a filtered selection lacks saved tags, expressions or directories. Each filtered run creates a fresh plan in its results directory.
 
@@ -139,7 +139,7 @@ For isolated shell tests only, source `coverage-command/v1/runner-stub.sh` after
 
 Use `checkAdapter(root)` from `@magelens/core/coverage-command/v1/contract` to test standalone help, bootstrap integrity and argument handling without Docker.
 
-Use `composerPackageRoots(value)` to convert a comma-separated list such as `shop.example/cart,org/module` to `vendorRoots`. Each lowercase name must identify a whole package. Empty entries and repeats are ignored. Explicit roots may also select subdirectories such as `vendor/shop.example/cart/src`.
+Use `composerPackageRoots(value)` to convert a comma-separated list such as `shop.example/cart,org/module` to `vendorRoots`. Use [Composer package names](https://getcomposer.org/doc/04-schema.md#name). A double hyphen is valid in the package component only. Empty entries and repeats are ignored. Explicit roots may also select subdirectories such as `vendor/shop.example/cart/src`.
 
 Pass `{required: true}` as the third argument of `vendorRoots` to reject absent configured directories. Otherwise only existing roots are included.
 

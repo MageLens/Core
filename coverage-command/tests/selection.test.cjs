@@ -60,6 +60,15 @@ test('package lists and explicit roots select the same physical directories', t 
     }
 });
 
+test('Composer separators differ between vendor and package names only for double hyphens', () => {
+    const name = 'shop.example-2_org/cart--api.v2_test';
+    assert.deepEqual(composerPackageRoots(',' + name + ',,' + name + ','), ['vendor/' + name]);
+    const invalid = ['shop..example/cart', 'org/cart.', 'org/bad__name', 'shop--example/cart',
+        'org/cart---api', 'org/bad.-name', 'org_/cart', 'org/cart-'];
+    for (const value of invalid) assert.throws(() => composerPackageRoots(value), /Invalid Composer package/, value);
+    validateConfig({vendorRoots: invalid.map(value => 'vendor/' + value + '/Src')});
+});
+
 test('package lists cannot select paths, malformed names or package subdirectories', () => {
     for (const name of [null, [], 1, 'cart', 'org/', '/cart', 'org/cart/src', 'org//cart', 'Org/cart',
         'org/Cart', '.org/cart', 'org/-cart', 'org/cart, bad/name', 'shop.example/..', '../cart',

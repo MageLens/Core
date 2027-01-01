@@ -3,6 +3,7 @@
 // License: see LICENSE in the repository root.
 
 const fs = require('node:fs');
+const {Worker} = require('node:worker_threads');
 const {readJson} = require('../../shared-coverage/lib/data.cjs');
 const path = require('node:path');
 const {sync: expandDirectories} = require('dir-glob');
@@ -41,7 +42,9 @@ function checkedFile(root, file) {
     const relative = path.relative(root, path.resolve(root, file)).split(path.sep).join('/');
     checkPath(relative);
     const absolute = path.join(root, relative);
-    if (fs.realpathSync(absolute) !== absolute || !fs.statSync(absolute).isFile()) {
+    const stat = fs.lstatSync(absolute);
+    if (stat.isSymbolicLink()) throw new Error('Symlinked browser spec: ' + relative);
+    if (!stat.isFile() || fs.realpathSync(absolute) !== absolute) {
         throw new Error('Symlinked or invalid browser spec: ' + file);
     }
     return relative;
@@ -94,38 +97,42 @@ function playwrightSpecMatch({root = process.cwd(), config, defaults} = {}) {
     const patterns = specPatterns('playwright', {config, defaults});
     // Match fast-glob's brace expansion before compiling globs, including padded ranges.
     return patterns.flatMap(pattern => {
-        const [glob] = expandSpecDirectories([pattern], base);
+        // dir-glob stats its input. Keep link names literal for the native collector.
+        const glob = hasLink(base, pattern) ? pattern : expandSpecDirectories([pattern], base)[0];
         return braceExpand(glob, {nodupes: true, keepEscaping: true}).map(expanded => {
             const expression = makeRe(expanded, {dot: true, posix: true});
             const matcher = new RegExp('^' + prefix + expression.source.slice(1));
-            playwrightGlobs.set(matcher, {pattern, glob});
+            playwrightGlobs.set(matcher, pattern);
             return matcher;
         });
     });
 }
 
-// Playwright enumerates regular files only. Check links separately without
-// following them or adding any files to the native project inventory.
-function checkPlaywrightLinks(base, project, createFileMatcher, searched) {
-    const {testDir, testMatch, testIgnore} = project.project;
-    const patterns = [].concat(testMatch).map(matcher => {
-        const source = playwrightGlobs.get(matcher);
-        searched.add(source?.pattern ?? String(matcher));
-        return source?.glob;
-    });
-    if (!patterns.length || !fs.existsSync(testDir)) return;
-    const matches = createFileMatcher(testMatch), ignores = createFileMatcher(testIgnore);
-    // Only Core matchers have a known checkout-relative search prefix.
-    const globs = testDir === base && patterns.every(Boolean)
-        ? [...new Set(patterns)] : '**/*.@(' + specExtensions.join('|') + ')';
-    const candidates = matchSpecs(globs, {cwd: testDir, dot: true, onlyFiles: false, objectMode: true,
-        expandDirectories: false, followSymbolicLinks: false, gitignore: project.respectGitIgnore,
-        ignore: ['**/node_modules/**']});
-    for (const entry of candidates) {
-        if (!entry.dirent.isSymbolicLink() || !specExtensions.includes(path.extname(entry.path).slice(1))) continue;
-        const file = path.join(testDir, entry.path);
-        if (!ignores(file) && matches(file)) throw new Error('Symlinked browser spec: ' + path.relative(base, file));
+// A configured testDir can itself point through a link. Check each component
+// before Playwright starts its walk, including ancestors of missing directories.
+function hasLink(base, relative) {
+    let current = base;
+    for (const part of relative.split('/')) {
+        current = path.join(current, part);
+        const stat = fs.lstatSync(current, {throwIfNoEntry: false});
+        if (!stat) break;
+        if (stat.isSymbolicLink()) return true;
     }
+    return false;
+}
+
+function checkPlaywrightPath(base, relative) {
+    checkTestDirectory(relative);
+    if (hasLink(base, relative)) throw new Error('Symlinked Playwright path: ' + relative);
+}
+
+function collectPlaywrightFiles(runner, projects) {
+    return new Promise((resolve, reject) => {
+        const worker = new Worker(require.resolve('./playwright-files.cjs'), {workerData: {runner, projects}});
+        worker.once('message', resolve);
+        worker.once('error', reject);
+        worker.once('exit', code => reject(new Error('Playwright discovery exited without a result: ' + code)));
+    });
 }
 
 // Use the runner's file matcher without evaluating tests before fixtures exist.
@@ -133,24 +140,27 @@ async function playwrightSelection({root = process.cwd(), configFile = 'playwrig
     const base = fs.realpathSync(root);
     const {configLoader, config: {defaultGrep}} = load('playwright/lib/common');
     const {projectUtils} = load('playwright/lib/runner');
-    const {createFileMatcher} = load('playwright/lib/util');
-    const config = await configLoader.loadConfigFromFile(path.resolve(base, configFile));
     const relativeDir = directory => path.relative(base, directory).split(path.sep).join('/') || '.';
+    const configPath = path.resolve(base, configFile);
+    checkPlaywrightPath(base, relativeDir(configPath));
+    const config = await configLoader.loadConfigFromFile(configPath);
     const override = validateConfig(coverage).tests?.playwright && playwrightSpecMatch({root: base, config: coverage});
     const ignored = exclude.length ? playwrightSpecMatch({root: base, config: {tests: {playwright: exclude}}}) : [];
     // Include opt-in dependencies and teardowns, but keep configuration order for reporting.
     const active = projectUtils.buildProjectsClosure(projectUtils.filterProjects(config.projects));
     const projects = [], skippedProjects = [];
-    const cache = new Map(), files = new Set(), required = new Set(), searched = new Set();
+    const inputs = [], files = new Set(), required = new Set(), searched = new Set();
     for (const [index, project] of config.projects.entries()) {
         if (!active.has(project)) {
             skippedProjects.push(index);
             continue;
         }
-        if (override) project.project.testMatch = override;
-        if (ignored.length) project.project.testIgnore = [].concat(project.project.testIgnore || [], ignored);
-        checkPlaywrightLinks(base, project, createFileMatcher, searched);
-        const {grep, grepInvert, name} = project.project;
+        const {testDir, testIgnore, grep, grepInvert, name} = project.project;
+        checkPlaywrightPath(base, relativeDir(testDir));
+        const testMatch = override || project.project.testMatch;
+        for (const matcher of [].concat(testMatch)) searched.add(playwrightGlobs.get(matcher) ?? String(matcher));
+        inputs.push({respectGitIgnore: project.respectGitIgnore,
+            project: {testDir, testMatch, testIgnore: [].concat(testIgnore || [], ignored)}});
         const members = [];
         const filtered = grep !== defaultGrep || !!grepInvert;
         const entry = {name, specs: members};
@@ -162,7 +172,10 @@ async function playwrightSelection({root = process.cwd(), configFile = 'playwrig
             if (grepInvert) entry.grepInvert = [].concat(grepInvert).map(String);
         }
         projects.push(entry);
-        for (const file of await projectUtils.collectFilesForProject(project, cache)) {
+    }
+    const inventories = await collectPlaywrightFiles((load.resolve ?? require.resolve)('playwright/lib/runner'), inputs);
+    for (const [index, {specs: members, filtered}] of projects.entries()) {
+        for (const file of inventories[index]) {
             const spec = checkedFile(base, file);
             members.push(spec);
             files.add(spec);

@@ -201,6 +201,69 @@ test('Playwright rejects matching symlinks even alongside real tests and respect
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(cwd, 'selection'))).specs, ['valid.spec.js']);
 });
 
+for (const mixed of [false, true]) {
+    test('Playwright rejects a re-included link ' + (mixed ? 'beside a regular spec' : 'alone'), t => {
+        const {cwd, write, run} = workspace(t);
+        const discover = "api.discoverSuite('playwright','selection')";
+        const spec = 'specs/linked.spec.js';
+        fs.mkdirSync(path.join(cwd, 'specs'));
+        write('playwright.config.cjs', 'module.exports = {respectGitIgnore:true}');
+        write('.gitignore', 'specs/\n!specs/linked.spec.js\n');
+        write(spec);
+        run(discover);
+        assert.deepEqual(JSON.parse(fs.readFileSync(path.join(cwd, 'selection'))).specs, [spec]);
+        fs.unlinkSync(path.join(cwd, 'selection'));
+        fs.renameSync(path.join(cwd, spec), path.join(cwd, 'target.js'));
+        fs.symlinkSync('../target.js', path.join(cwd, spec));
+        if (mixed) write('valid.spec.js');
+        write('playwright-results.json', 'previous');
+        assert.match(run(discover, 1).stderr, /Symlinked.*linked\.spec\.js/);
+        assert.equal(fs.existsSync(path.join(cwd, 'selection')), false);
+        assert.equal(fs.readFileSync(path.join(cwd, 'playwright-results.json'), 'utf8'), 'previous');
+    });
+}
+
+test('Playwright applies nested case-sensitive ignores, overrides and exclusions to links', t => {
+    const {cwd, write, run} = workspace(t);
+    fs.mkdirSync(path.join(cwd, 'specs'));
+    write('playwright.config.cjs', "module.exports={respectGitIgnore:true,testMatch:'**/valid.spec.js'}");
+    write('valid.spec.js');
+    write('specs/.gitignore', 'Linked.spec.js\nignored.spec.js\n');
+    for (const name of ['linked', 'ignored']) fs.symlinkSync('../valid.spec.js', path.join(cwd, 'specs', name + '.spec.js'));
+    write('coverage.config.json', JSON.stringify({tests: {playwright: ['**/*.spec.js']}}));
+    run("api.discoverSuite('playwright','excluded',{exclude:['specs/linked.spec.js']})");
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(cwd, 'excluded'))).specs, ['valid.spec.js']);
+    assert.match(run("api.discoverSuite('playwright','selection')", 1).stderr, /Symlinked.*linked\.spec\.js/);
+});
+
+test('Playwright never reads inaccessible ignore files through unrelated directory links', t => {
+    const {cwd, write, run} = workspace(t);
+    const external = fs.mkdtempSync(path.join(__dirname, 'outside-'));
+    t.after(() => fs.rmSync(external, {recursive: true, force: true}));
+    fs.writeFileSync(path.join(external, '.gitignore'), 'valid.spec.js', {mode: 0});
+    fs.writeFileSync(path.join(external, 'outside.spec.js'), '');
+    write('playwright.config.cjs', 'module.exports={respectGitIgnore:true}');
+    write('.gitignore', 'ignored/\n');
+    fs.mkdirSync(path.join(cwd, 'local'));
+    fs.symlinkSync(path.join(external, '.gitignore'), path.join(cwd, 'local/.gitignore'));
+    write('valid.spec.js');
+    for (const name of ['ignored', 'unrelated']) {
+        fs.symlinkSync(external, path.join(cwd, name), 'dir');
+        run("api.discoverSuite('playwright','selection')");
+        assert.deepEqual(JSON.parse(fs.readFileSync(path.join(cwd, 'selection'))).specs, ['valid.spec.js']);
+        fs.unlinkSync(path.join(cwd, 'selection'));
+        fs.unlinkSync(path.join(cwd, name));
+    }
+});
+
+test('Playwright refuses a testDir under a directory link before reading its ignore rules', t => {
+    const {cwd, write, run} = workspace(t);
+    fs.mkdirSync(path.join(cwd, 'physical/specs'), {recursive: true});
+    fs.symlinkSync('physical', path.join(cwd, 'alias'), 'dir');
+    write('playwright.config.cjs', "module.exports={testDir:'alias/specs',respectGitIgnore:true}");
+    assert.match(run("api.discoverSuite('playwright','selection')", 1).stderr, /Symlinked.*alias/);
+});
+
 test('Playwright discovery exits 3 before mutation when only opt-in tests exist', t => {
     const {cwd, write, run} = workspace(t);
     write('playwright.config.cjs', `module.exports={projects:[

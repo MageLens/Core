@@ -46,8 +46,8 @@ function composerPackageRoots(value = '') {
     if (typeof value !== 'string') throw new Error('Expected comma-separated Composer package names');
     const packages = new Set(value.split(',').filter(Boolean));
     return [...packages].map(name => {
-        const parts = name.split('/');
-        if (parts.length !== 2 || !parts.every(part => /^[a-z0-9][a-z0-9_.-]*$/.test(part))) {
+        // Composer permits a double hyphen only in the package component.
+        if (!/^[a-z0-9]+(?:[_.-][a-z0-9]+)*\/[a-z0-9]+(?:(?:[_.]|-{1,2})[a-z0-9]+)*$/.test(name)) {
             throw new Error('Invalid Composer package name: ' + name);
         }
         return 'vendor/' + name;
