@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const {readConfig, validateConfig, vendorRoots, specPatterns, discoverSpecs, playwrightSpecMatch, playwrightSelection,
+const {readConfig, validateConfig, composerPackageRoots, vendorRoots, specPatterns, discoverSpecs, playwrightSpecMatch, playwrightSelection,
     NoSpecsError, readSelection, writeSelection, selectionOutcome} = require('@magelens/core/coverage-command/v1');
 
 function workspace(t) {
@@ -34,6 +34,50 @@ test('configuration checks all runner keys and shares JavaScript scope validatio
     for (const javascript of [null, [], {inline: false}, {metric: 'lines'}, {libraries: 'lib.js'},
         {exclude: [null]}, {exclude: [{path: 'x'}]}, {requiredExecuted: ['a', 'a']}, {libraries: ['../x']}]) {
         assert.throws(() => validateConfig({javascript}));
+    }
+});
+
+test('package lists and explicit roots select the same physical directories', t => {
+    const {root, write} = workspace(t);
+    const paths = ['vendor/shop.example/cart', 'vendor/org_2/module-one.js'];
+    for (const dir of paths) write(dir + '/src/main.js');
+    write('config.json', JSON.stringify({vendorRoots: paths}));
+    const configured = readConfig(path.join(root, 'config.json'));
+    const packages = composerPackageRoots('shop.example/cart,,org_2/module-one.js,shop.example/cart,');
+    assert.deepEqual(composerPackageRoots(), []);
+    assert.deepEqual(packages, paths);
+    assert.deepEqual(vendorRoots(root, {vendorRoots: packages}, {required: true}), vendorRoots(root, configured));
+    const nested = paths[0] + '/src';
+    assert.deepEqual(vendorRoots(root, {vendorRoots: [nested]}), [nested]);
+    assert.throws(() => vendorRoots(root, {vendorRoots: [...packages, nested]}), /overlapping/);
+    const missing = {vendorRoots: composerPackageRoots('shop.example/missing')};
+    assert.deepEqual(vendorRoots(root, missing), []);
+    assert.throws(() => vendorRoots(root, missing, {required: true}), /Missing vendor/);
+    fs.symlinkSync('shop.example', path.join(root, 'vendor/link.example'));
+    fs.symlinkSync('cart', path.join(root, 'vendor/shop.example/linked'));
+    for (const name of ['link.example/cart', 'shop.example/linked']) {
+        assert.throws(() => vendorRoots(root, {vendorRoots: composerPackageRoots(name)}), /Symlinked/);
+    }
+});
+
+test('Composer separators differ between vendor and package names only for double hyphens', () => {
+    const name = 'shop.example-2_org/cart--api.v2_test';
+    assert.deepEqual(composerPackageRoots(',' + name + ',,' + name + ','), ['vendor/' + name]);
+    const invalid = ['shop..example/cart', 'org/cart.', 'org/bad__name', 'shop--example/cart',
+        'org/cart---api', 'org/bad.-name', 'org_/cart', 'org/cart-'];
+    for (const value of invalid) assert.throws(() => composerPackageRoots(value), /Invalid Composer package/, value);
+    validateConfig({vendorRoots: invalid.map(value => 'vendor/' + value + '/Src')});
+});
+
+test('package lists cannot select paths, malformed names or package subdirectories', () => {
+    for (const name of [null, [], 1, 'cart', 'org/', '/cart', 'org/cart/src', 'org//cart', 'Org/cart',
+        'org/Cart', '.org/cart', 'org/-cart', 'org/cart, bad/name', 'shop.example/..', '../cart',
+        'org/cart\n', 'org/c:art', 'org/ca\\rt', 'org/cart,../outside']) {
+        assert.throws(() => composerPackageRoots(name), /Composer package/);
+    }
+    for (const root of ['vendor/./cart', 'vendor/../cart', 'vendor/.hidden/cart', 'vendor/shop.example/../cart',
+        'vendor/shop.example/cart/..', 'vendor/shop.example/cart\\src', 'vendor/shop.example/cart:src']) {
+        assert.throws(() => validateConfig({vendorRoots: [root]}), /Invalid or overlapping/);
     }
 });
 
